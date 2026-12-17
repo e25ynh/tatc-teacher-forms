@@ -187,7 +187,10 @@
       if (e && e.code === 'auth') Remote.expired(); else setStatus('bad', 'เชื่อมต่อไม่ได้ — จะลองใหม่');
     }).then(function () { Remote.polling = false; });
   }
-  function startRemote() {
+  function startRemote(j) {
+    if (j && j.features) Remote.features = j.features;
+    if (j && j.user) { Remote.user = j.user; $('logoutBtn').title = 'ออกจากระบบ · แผนก ' + j.user; }
+    if ($('sPdf')) $('sPdf').hidden = false; // นำเข้า PDF ผ่าน Apps Script → Claude API (ต้องตั้ง ANTHROPIC_API_KEY)
     S.mode = 'remote'; Remote.on = true; Remote.first = true; Remote.since = 0; S.sheets = {}; S.schedules = {};
     $('logoutBtn').hidden = false; setStatus('busy', 'กำลังโหลดข้อมูล…');
     pollOnce(); stopPoll();
@@ -208,7 +211,7 @@
     Remote.call('login', { user: u, pass: pw }).then(function (j) {
       Remote.save(j.token, $('loginRemember').checked); try { localStorage.setItem('otpay-user', u); } catch (e2) {}
       $('loginDlg').close ? $('loginDlg').close() : $('loginDlg').removeAttribute('open');
-      startRemote();
+      startRemote(j);
     }, function (err) {
       var c = err && err.code;
       $('loginErr').textContent = c === 'bad_login' ? 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' : c === 'locked' ? 'ใส่ผิดหลายครั้ง ระบบล็อกชั่วคราว 15 นาที' : c === 'server' ? 'ระบบหลังบ้านยังตั้งค่าไม่ครบ (' + (err.message || '') + ')' : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่';
@@ -539,6 +542,16 @@
       return chain.then(function () { return out; });
     });
   }
+  function blobB64(b) { return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(String(r.result).split(',')[1] || ''); }; r.onerror = no; r.readAsDataURL(b); }); }
+  function remoteSample() { // เรียก Claude ผ่านแบ็กเอนด์ Apps Script (action: parse)
+    return {
+      limits: function () { return Promise.resolve({ images: true }); },
+      json: function (ask, opts) {
+        return Promise.all(((opts && opts.images) || []).map(blobB64)).then(function (imgs) { return Remote.call('parse', { prompt: ask, images: imgs }); })
+          .then(function (j) { return j.result; }, function (e) { if (e && e.code === 'auth') Remote.expired(); throw e; });
+      }
+    };
+  }
   var IMP_PROMPT = [
     'คุณอ่านตารางสอนรายสัปดาห์ของครูหนึ่งคน (มักเป็นไฟล์จากระบบ RMS ของวิทยาลัยอาชีวศึกษาไทย หรือภาพสแกน) แล้วแปลงเป็นรายการคาบสอน',
     'ตอบเป็น JSON อย่างเดียว รูปแบบ {"teacher":"ชื่อครูตามเอกสาร หรือ \\"\\"","slots":[{"dow":1,"type":"ท","subject":"20001-1001","name":"ชื่อวิชา","group":"ชย.1/1-2","start":"08.00","end":"09.00","hours":1}]}',
@@ -559,7 +572,7 @@
     var msg = h('p', null, h('span', { class: 'spin' }), h('span', { text: 'กำลังเปิดไฟล์ ' + file.name + ' …' }));
     impShow([msg, h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { class: 'btn', text: 'ยกเลิก', onclick: function () { ac.abort(); impClose(); } }))]);
     var say = function (x) { msg.lastChild.textContent = x; };
-    var sample = window.claude && window.claude.use ? window.claude.use('sample') : Promise.resolve(null);
+    var sample = window.claude && window.claude.use ? window.claude.use('sample') : Remote.on ? Promise.resolve(remoteSample()) : Promise.resolve(null);
     Promise.all([sample, fileToInputs(file)]).then(function (r) {
       var smp = r[0], inp = r[1];
       if (!smp) throw { code: 'no_sample' };
@@ -580,7 +593,10 @@
     }).catch(function (err) {
       if (ac.signal.aborted) return;
       var c = err && err.code, txt = c === 'no_sample' || c === 'not_granted' ? 'หน้านี้ยังเรียกใช้ Claude อ่านไฟล์ไม่ได้ (ต้องเปิดเว็บแอปใน claude.ai และกดอนุญาตเมื่อระบบถาม)'
-        : c === 'rate_limited' ? 'ใช้งานถี่เกินไป รอสักครู่แล้วลองใหม่'
+        : c === 'no_key' ? 'ยังไม่ได้เปิดใช้การอ่าน PDF — ผู้ดูแลต้องใส่ ANTHROPIC_API_KEY ใน Script Properties ของ Apps Script (ดูคู่มือติดตั้ง)'
+        : c === 'too_big' ? 'ไฟล์ใหญ่เกินไป — ลองไฟล์ที่เล็กลงหรือไม่เกิน 4 หน้า'
+        : c === 'bad_reply' ? 'Claude ตอบกลับในรูปแบบที่อ่านไม่ได้ ลองอีกครั้ง'
+        : c === 'rate_limited' ? 'ใช้งานถี่เกินไป (หรือครบโควตาต่อวันของแผนก) รอสักครู่แล้วลองใหม่'
         : c === 'no_text' ? 'ไฟล์นี้เป็นภาพสแกน แต่หน้านี้ส่งภาพให้ Claude อ่านไม่ได้'
         : c === 'empty' ? 'อ่านไฟล์แล้วแต่ไม่พบคาบสอน — ตรวจว่าเป็นไฟล์ตารางสอนรายสัปดาห์'
         : 'อ่านไฟล์ไม่สำเร็จ' + (err && err.message ? ': ' + err.message : '');

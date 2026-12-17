@@ -140,6 +140,7 @@
     '.page{--lh:calc(1.3 * var(--ls, 1));width:794px;min-height:1123px;box-sizing:border-box;padding:46px 54px 40px;background:#fff;color:#000;font-family:Sarabun,"TH SarabunPSK",sans-serif;font-size:14px;line-height:var(--lh);position:relative;margin:0 auto}',
     '.page *{box-sizing:border-box}',
     '.page h1{font-size:20px;text-align:center;margin:0 0 6px;font-weight:700}',
+    '.page.pt-sum h1{font-size:16pt}.page .hd16{font-size:16pt;font-weight:400}.page.pt-sum .fill{border-bottom:0}',
     '.page .c{text-align:center}.page .r{text-align:right}.page .b{font-weight:700}',
     '.page .ln{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;margin:2px 0}',
     '.page .fill{border-bottom:1px dotted #000;min-width:40px;padding:0 6px;text-align:center;display:inline-block}',
@@ -163,13 +164,15 @@
     '.page table.sg .sn{text-align:center;line-height:var(--lh);margin-top:auto}.page .fit{white-space:nowrap;overflow:hidden}.page table.sg .sl{display:flex;gap:4px;white-space:nowrap}.page table.sg .sl .sd{flex:1;overflow:hidden;min-width:0}',
     '.page .wh{display:grid;grid-template-columns:78px 1fr 290px;gap:0 6px;line-height:var(--lh);margin-top:6px}',
     '.page .wh2{display:grid;grid-template-columns:78px 1fr 1fr;gap:0 6px;line-height:var(--lh)}',
+    '.page.cv .fill{border-bottom:0}',
     '.page.cv{font-size:16px;line-height:var(--lh);padding:94px 76px 60px 113px}.page.pt-sum{padding-left:95px;padding-right:68px}.page.cv h1{font-size:22px}',
     '.page table.cvt{margin-top:12px;font-size:15px;line-height:var(--lh)}.page table.cvt th{padding:2px 4px}',
     '.page table.cvt td.it{padding:4px 10px}.page table.cvt td.mv{vertical-align:bottom;padding-bottom:4px;font-size:15px}',
     '.page table.cvt tr.tot td{height:30px;font-size:15px}.page table.cvt td.n{text-align:center}',
-    '.page .cvs{margin:48px 0 0 auto;width:max-content;display:grid;grid-template-columns:max-content 220px max-content;column-gap:6px;line-height:var(--lh);white-space:nowrap}.page .cvs .dl{overflow:hidden}.page .cvs .dl2{display:inline-block;width:180px;overflow:hidden;vertical-align:bottom}.page .cvs .nm{text-align:center;overflow:hidden}.page .cvs .nm.pay{display:flex;gap:4px}.page .cvs .nm.pay .pd{flex:1;overflow:hidden;white-space:nowrap}.page .cvs .gap{grid-column:1/-1;height:calc(34px + 2 * var(--lh) * 1em)}',
-    '.page .rq{display:grid;grid-template-columns:78px 52px 64px 92px 1fr 102px 58px 38px 1fr 60px 80px 36px;row-gap:6px;font-size:15px;line-height:var(--lh);align-items:end}',
+    '.page .cvs{margin:48px auto 0;width:max-content;display:grid;grid-template-columns:max-content 220px max-content;column-gap:6px;line-height:var(--lh);white-space:nowrap}.page .cvs .dl{overflow:hidden}.page .cvs .dl2{display:inline-block;width:180px;overflow:hidden;vertical-align:bottom}.page .cvs .nm{text-align:center;overflow:hidden}.page .cvs .nm.pay{display:flex;gap:4px}.page .cvs .nm.pay .pd{flex:1;overflow:hidden;white-space:nowrap}.page .cvs .gap{grid-column:1/-1;height:calc(34px + 2 * var(--lh) * 1em)}',
+    '.page .rq{display:grid;grid-template-columns:78px 52px 64px 92px minmax(0,1fr) 102px 58px 38px minmax(0,1fr) 60px 80px max-content;row-gap:6px;font-size:15px;line-height:var(--lh);align-items:end;white-space:nowrap}',
     '.page .rq .fl{border-bottom:1px dotted #000;text-align:center;margin:0 4px}',
+    '.page .rq .fl.nd{border-bottom:0}',
     '.page .foot{position:absolute;bottom:14px;right:54px;font-size:10px;color:#666}'
   ].join('\n');
 
@@ -230,7 +233,7 @@
     }
     return '<div class="page cv pt-cover">' +
       '<h1>ใบสำคัญรับเงิน</h1>' +
-      '<div class="r" style="margin:10px 0 16px">วันที่ ..................... เดือน .................................. พ.ศ. ...............</div>' +
+      '<div style="margin:10px 0 16px 0;width:220px;margin-left:auto;display:flex;align-items:baseline;gap:4px;white-space:nowrap"><span>วันที่</span><span style="flex:3;min-width:0;overflow:hidden">'+'.'.repeat(40)+'</span><span>เดือน</span><span style="flex:5;min-width:0;overflow:hidden">'+'.'.repeat(40)+'</span><span>พ.ศ.</span><span style="flex:4;min-width:0;overflow:hidden">'+'.'.repeat(40)+'</span></div>' +
       '<div class="fit" style="text-indent:56px">ข้าพเจ้า <span class="fill" style="min-width:230px;text-indent:0">' + esc(fullName(t)) + '</span> ' + esc(a1) + '</div>' +
       (a2 ? '<div>' + esc(a2) + '</div>' : '') +
       '<div>ได้รับเงินจากแผนกการเงิน ' + esc(cfg.college || '') + ' ' + esc(cfg.province || '') + ' ดังรายการต่อไปนี้</div>' +
@@ -238,9 +241,9 @@
       '<tr><th rowspan="2">รายการ</th><th colspan="2">จำนวนเงิน</th></tr><tr><th>บาท</th><th>สต.</th></tr>' +
       item('ปวช', a) + item('ปวส', b) +
       '<tr class="tot"><td class="c b">รวม</td><td class="n b">' + tot.baht + '</td><td class="m b">' + tot.sat + '</td></tr></table>' +
-      '<div class="ln" style="margin-top:12px">จำนวนเงิน <span class="fill" style="min-width:380px">(' + esc(bahtText(R.money)) + ')</span></div>' +
+      '<div class="ln" style="margin-top:12px;justify-content:center;text-align:center">จำนวนเงิน <span class="fill">(' + esc(bahtText(R.money)) + ')</span></div>' +
       '<div class="cvs">' +
-      '<div>(ลงชื่อ)</div><div class="dl">' + '.'.repeat(90) + '</div><div>ผู้รับเงิน</div><div></div><div class="nm fit">( ' + esc(fullName(t)) + ' )</div><div></div>' +
+      '<div>(ลงชื่อ)</div><div class="dl">' + '.'.repeat(90) + '</div><div>ผู้รับเงิน</div><div></div><div class="nm pay"><span>(</span><span class="fit" style="flex:1;overflow:hidden;white-space:nowrap;text-align:center">' + esc(fullName(t)) + '</span><span>)</span></div><div></div>' +
       '<div class="gap"></div>' +
       '<div>(ลงชื่อ)</div><div class="dl">' + '.'.repeat(90) + '</div><div>ผู้จ่ายเงิน</div><div></div><div class="nm pay"><span>(</span><span class="pd">' + '.'.repeat(90) + '</span><span>)</span></div><div></div>' +
       '</div></div>';
@@ -253,16 +256,16 @@
     function ap(i) { return a[i] || {}; }
     function money(v) { return fmt(v, v % 1 ? 2 : 0); }
     function line(L) {
-      return '<div>ระดับ ' + L + '.</div><div class="c">จำนวน</div><div class="fl">' + fmt(R.lv[L].paid) + '</div><div>หน่วยชั่วโมง</div><div></div>' +
-        '<div class="r">อัตราชั่วโมงละ</div><div class="fl">' + fmt(cfg.rates[L]) + '</div><div class="c">บาท</div><div></div>' +
-        '<div class="c">เป็นเงิน</div><div class="fl">' + money(R.lv[L].money) + '</div><div class="c">บาท</div>';
+      return '<div>ระดับ ' + L + '.</div><div class="c">จำนวน</div><div class="fl nd">' + fmt(R.lv[L].paid) + '</div><div>หน่วยชั่วโมง</div><div></div>' +
+        '<div class="r">อัตราชั่วโมงละ</div><div class="fl nd">' + fmt(cfg.rates[L]) + '</div><div class="c">บาท</div><div></div>' +
+        '<div class="c">เป็นเงิน</div><div class="fl nd">' + money(R.lv[L].money) + '</div><div class="r">บาท</div>';
     }
     return '<div class="page pt-sec">' +
       '<div class="r">สัปดาห์ที่ ' + (w.length ? w[0].no + (w.length > 1 ? '-' + w[w.length - 1].no : '') : '') + '</div>' +
       '<div style="font-size:15px;margin:4px 0 6px">จำนวนที่ขอเบิก</div>' +
       '<div class="rq">' + line('ปวช') + line('ปวส') +
-      '<div class="r b" style="grid-column:6/11">รวมเป็นเงินทั้งสิ้น</div><div class="fl">' + money(R.money) + '</div><div class="c">บาท</div></div>' +
-      '<div class="c" style="margin:40px 0 0 auto;width:360px;line-height:var(--lh);font-size:15px">ลงชื่อ ..................................................... ผู้ขอเบิก<br>( ' + esc(me) + ' )<br>' + esc(pos) + '<br>วันที่ ' + last.d + ' เดือน ' + last.month + ' พ.ศ. ' + last.year + '</div>' +
+      '<div class="r b" style="grid-column:6/11">รวมเป็นเงินทั้งสิ้น</div><div class="fl">' + money(R.money) + '</div><div class="r">บาท</div></div>' +
+      '<div class="c" style="margin:40px 0 0 auto;width:max-content;line-height:var(--lh);font-size:15px">ลงชื่อ ..................................................... ผู้ขอเบิก<br>( ' + esc(me) + ' )<br>' + esc(pos) + '<br>วันที่ ' + last.d + ' เดือน ' + last.month + ' พ.ศ. ' + last.year + '</div>' +
       '<table class="sg"><tr>' +
       sgCell(['ขอรับรองว่าได้สอนจริงตามหลักฐาน', 'เอกสารงานทุกประการ'], me, pos, { self: true }) +
       sgCell(['ได้ตรวจสอบการเรียนการสอนตรง', 'ตามตารางและแผนการเรียนที่กำหนด'], ap(0).name, ap(0).title) +
@@ -294,8 +297,9 @@
     var gov = t.kind === 'ข้าราชการครู', emp = t.kind === 'พนักงานราชการครู', sp = t.kind === 'ครูพิเศษ';
     return '<div class="page pt-sum">' +
       '<h1>แบบใบเบิกค่าสอนเกินภาระงาน</h1>' +
-      '<div class="c b" style="font-size:16px">' + esc(cfg.college || '') + '</div>' +
-      '<div class="c" style="margin-bottom:8px">แผนกวิชา' + esc(cfg.dept || '') + '</div>' +
+      '<div class="c b" style="font-size:16pt">' + esc(cfg.college || '') + '</div>' +
+      '<div class="c b" style="font-size:16pt;margin-bottom:12px">แผนกวิชา' + esc(cfg.dept || '') + '</div>' +
+      '<div class="hd16">' +
       '<div class="grid2" style="margin-left:40px"><div>ระดับชั้น</div><div>' +
       tick(pvc, 1) + ' ปวช. &nbsp; ' + tick(H.c1) + ' ปีที่ 1 ' + tick(H.c2) + ' ปีที่ 2 ' + tick(H.c3) + ' ปีที่ 3<br>' +
       tick(pvs, 1) + ' ปวส. &nbsp; ' + tick(H.s1) + ' ปีที่ 1 ' + tick(H.s2) + ' ปีที่ 2<br>' + tick(H.sp, 1) + ' หลักสูตรพิเศษ</div>' +
@@ -303,6 +307,7 @@
       '<div style="display:grid;grid-template-columns:1fr 1fr;margin:8px 0 8px 40px">' +
       '<div>' + tick(gov, 1) + ' ข้าราชการครู<br>' + tick(emp, 1) + ' พนักงานราชการครู<br>' + tick(sp, 1) + ' ครูพิเศษ</div>' +
       '<div>ระดับชั้น<br>' + tick(H.rs, 1) + ' สูงกว่ามัธยมศึกษาตอนปลาย (ปวส., ปทส.)<br>' + tick(H.rc, 1) + ' มัธยมศึกษาตอนปลาย (ปวช.)<br>' + tick(H.rsp, 1) + ' หลักสูตรพิเศษ</div></div>' +
+      '</div>' +
       '<div class="ln" style="margin:6px 0 10px">ชื่อ <span class="fill" style="min-width:240px">' + esc(fullName(t)) + '</span> ตำแหน่ง <span class="fill" style="min-width:200px">' + esc(t.position || '') + '</span></div>' +
       '<table class="f" style="font-size:13px"><colgroup><col style="width:70px"><col style="width:92px"><col style="width:96px"><col><col style="width:60px"><col style="width:60px"></colgroup>' +
       '<tr><th rowspan="2">สัปดาห์ที่</th><th rowspan="2">ระยะเวลาที่สอน</th><th rowspan="2">รหัสวิชา</th><th rowspan="2">ชื่อวิชา</th><th colspan="2">รวมชั่วโมงสอน</th></tr><tr><th>ในเวลา</th><th>นอกเวลา</th></tr>' +
