@@ -32,7 +32,7 @@ nav.tabs button[aria-selected=true]{color:var(--acc);border-bottom-color:var(--a
   <div class="in">
     <h1>ระบบเบิกค่าสอนเกินภาระงาน</h1>
     <span class="sub" id="subtitle">วิทยาลัยเทคนิคสัตหีบ</span>
-    <span class="status"><span class="dot" id="dot"></span><span id="statusText">กำลังเชื่อมต่อ…</span></span>
+    <span class="status"><span class="dot" id="dot"></span><span id="statusText">กำลังเชื่อมต่อ…</span><button type="button" class="btn sm" id="logoutBtn" hidden style="margin-left:10px">ออกจากระบบ</button></span>
   </div>
   <nav class="tabs" role="tablist">
     <button role="tab" data-tab="entry" aria-selected="true">① กรอกคาบสอน</button>
@@ -229,7 +229,23 @@ dialog.about ul{margin:6px 0 0;padding-left:20px;font-size:13.5px;color:var(--mu
 })();
 </script>
 
+<dialog id="loginDlg" class="login">
+  <form id="loginForm" autocomplete="on">
+    <h2>เข้าสู่ระบบ</h2>
+    <p class="muted small" style="margin:0 0 12px">ระบบเบิกค่าสอนเกินภาระงาน · แผนกวิชาเทคนิคพื้นฐาน<br>ใช้ชื่อผู้ใช้และรหัสผ่านของแผนก (สอบถามผู้ดูแลระบบ)</p>
+    <label class="f">ชื่อผู้ใช้<input id="loginUser" name="username" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+    <label class="f">รหัสผ่าน<input id="loginPass" type="password" name="password" autocomplete="current-password"></label>
+    <label style="display:flex;gap:8px;align-items:center;margin:10px 0;font-size:14px"><input type="checkbox" id="loginRemember" checked> จำการเข้าสู่ระบบในเครื่องนี้ (30 วัน)</label>
+    <div id="loginErr" class="small" style="color:#b3261e;min-height:1.4em" role="alert"></div>
+    <button class="btn pri" id="loginGo" type="submit" style="width:100%;margin-top:6px">เข้าสู่ระบบ</button>
+  </form>
+</dialog>
 <style>
+dialog.login{border:1px solid var(--line);border-radius:14px;padding:20px 22px;width:min(380px,92vw);background:var(--card);color:var(--ink)}
+dialog.login::backdrop{background:rgba(0,0,0,.55)}
+dialog.login h2{margin:0 0 4px}
+dialog.login .f{display:block;margin-bottom:10px;font-size:14px}
+dialog.login label.f{gap:4px}dialog.login input:not([type=checkbox]){width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
 #offscreen{position:fixed;left:-12000px;top:0;width:794px}
 #toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:8px 16px;border-radius:999px;font-size:14px;z-index:50}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.4);display:grid;place-items:center;z-index:60;padding:16px}
@@ -254,6 +270,7 @@ dialog.imp .spin{display:inline-block;width:14px;height:14px;border:2px solid va
 <div id="toast" hidden></div>
 <div id="modal" class="modal" hidden><div class="card"><p id="modalText" style="margin-top:0"></p><div class="row" style="justify-content:flex-end"><button class="btn" id="modalNo">ยกเลิก</button><button class="btn pri" id="modalYes">ตกลง</button></div></div></div>
 
+<script src="config.js"></script>
 <script src="core.js"></script>
 <script src="app.js"></script>
 </body>

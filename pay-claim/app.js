@@ -100,10 +100,12 @@
     write: function (path, data) {
       if (S.readOnly) return Promise.reject({ code: 'readonly' });
       if (this.db) return this.db.doc(path).set(data);
+      if (Remote.on) return Remote.write(path, data);
       this.local[path] = clone(data); this.persist(); dispatch(path, clone(data)); return Promise.resolve();
     },
     remove: function (path) {
       if (this.db) return this.db.doc(path).delete();
+      if (Remote.on) return Remote.write(path, null, true);
       delete this.local[path]; this.persist(); dispatch(path, null); return Promise.resolve();
     },
     persist: function () { try { localStorage.setItem('otpay-local', JSON.stringify(this.local)); } catch (e) { toast('บันทึกในเครื่องไม่ได้ (พื้นที่เต็ม?)'); } }
@@ -148,7 +150,84 @@
     }, fail);
   }
 
+  /* ---------------- remote mode: department login + Google Sheet (Apps Script) ---------------- */
+  var CFG = window.OTPAY_CONFIG || {};
+  var Remote = {
+    on: false, api: /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(String(CFG.api || '')) || /^https?:\/\/(localhost|127\.0\.0\.1)[:/]/.test(String(CFG.api || '')) ? String(CFG.api) : '',
+    token: '', since: 0, timer: null, q: Promise.resolve(), first: true, polling: false,
+    store: function () { try { return localStorage.getItem('otpay-token') ? localStorage : sessionStorage; } catch (e) { return sessionStorage; } },
+    load: function () { try { Remote.token = localStorage.getItem('otpay-token') || sessionStorage.getItem('otpay-token') || ''; } catch (e) {} },
+    save: function (t, remember) { try { localStorage.removeItem('otpay-token'); sessionStorage.removeItem('otpay-token'); (remember ? localStorage : sessionStorage).setItem('otpay-token', t); } catch (e) {} Remote.token = t; },
+    clear: function () { Remote.token = ''; try { localStorage.removeItem('otpay-token'); sessionStorage.removeItem('otpay-token'); } catch (e) {} },
+    call: function (action, body) {
+      var payload = Object.assign({ action: action, token: Remote.token }, body || {});
+      return fetch(Remote.api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(payload) })
+        .then(function (r) { return r.json(); })
+        .then(function (j) { if (!j || !j.ok) { var e = new Error((j && (j.message || j.error)) || 'error'); e.code = j && j.error; throw e; } return j; });
+    },
+    write: function (path, data, del) { // optimistic: show it now, save in order
+      dispatch(path, del ? null : clone(data));
+      var job = Remote.q.then(function () { return Remote.call('setMany', { docs: [del ? { path: path, deleted: true } : { path: path, data: data }] }); });
+      Remote.q = job.catch(function () {});
+      return job.then(function () { setStatus('ok', 'บันทึกแล้ว ' + clock()); }, function (e) { if (e && e.code === 'auth') { Remote.expired(); } throw e; });
+    },
+    expired: function () { Remote.clear(); stopPoll(); setStatus('bad', 'หมดอายุ — ล็อกอินใหม่'); showLogin('เซสชันหมดอายุ กรุณาล็อกอินอีกครั้ง'); }
+  };
+  function clock() { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function stopPoll() { if (Remote.timer) { clearInterval(Remote.timer); Remote.timer = null; } }
+  function pollOnce() {
+    if (!Remote.token || Remote.polling) return Promise.resolve();
+    Remote.polling = true;
+    return Remote.call('list', { since: Remote.since }).then(function (j) {
+      (j.docs || []).forEach(function (d) { dispatch(d.path, d.deleted ? null : d.data); });
+      Remote.since = Math.max(Remote.since, j.since || 0);
+      if (Remote.first) { Remote.first = false; MASTER.forEach(function (m) { if (!S.loaded[m]) onMaster(m, null); }); }
+      setStatus('ok', 'ซิงก์แล้ว ' + clock());
+    }, function (e) {
+      if (e && e.code === 'auth') Remote.expired(); else setStatus('bad', 'เชื่อมต่อไม่ได้ — จะลองใหม่');
+    }).then(function () { Remote.polling = false; });
+  }
+  function startRemote() {
+    S.mode = 'remote'; Remote.on = true; Remote.first = true; Remote.since = 0; S.sheets = {}; S.schedules = {};
+    $('logoutBtn').hidden = false; setStatus('busy', 'กำลังโหลดข้อมูล…');
+    pollOnce(); stopPoll();
+    Remote.timer = setInterval(function () { if (!document.hidden) pollOnce(); }, 15000);
+  }
+  document.addEventListener('visibilitychange', function () { if (Remote.on && !document.hidden) pollOnce(); });
+  function showLogin(msg) {
+    var d = $('loginDlg'); $('loginErr').textContent = msg || ''; $('loginPass').value = '';
+    if (!d.open) { if (d.showModal) d.showModal(); else d.setAttribute('open', ''); }
+    setTimeout(function () { ($('loginUser').value ? $('loginPass') : $('loginUser')).focus(); }, 50);
+  }
+  $('loginDlg').addEventListener('cancel', function (e) { e.preventDefault(); });
+  $('loginForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var btn = $('loginGo'), u = $('loginUser').value.trim(), pw = $('loginPass').value;
+    if (!u || !pw) { $('loginErr').textContent = 'กรอกชื่อผู้ใช้และรหัสผ่าน'; return; }
+    btn.disabled = true; $('loginErr').textContent = 'กำลังตรวจสอบ…';
+    Remote.call('login', { user: u, pass: pw }).then(function (j) {
+      Remote.save(j.token, $('loginRemember').checked); try { localStorage.setItem('otpay-user', u); } catch (e2) {}
+      $('loginDlg').close ? $('loginDlg').close() : $('loginDlg').removeAttribute('open');
+      startRemote();
+    }, function (err) {
+      var c = err && err.code;
+      $('loginErr').textContent = c === 'bad_login' ? 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' : c === 'locked' ? 'ใส่ผิดหลายครั้ง ระบบล็อกชั่วคราว 15 นาที' : c === 'server' ? 'ระบบหลังบ้านยังตั้งค่าไม่ครบ (' + (err.message || '') + ')' : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่';
+    }).then(function () { btn.disabled = false; });
+  });
+  $('logoutBtn').addEventListener('click', function () {
+    Remote.clear(); stopPoll(); Remote.on = false; try { sessionStorage.removeItem('otpay-token'); } catch (e) {}
+    location.reload();
+  });
+  function bootRemote() {
+    try { $('loginUser').value = localStorage.getItem('otpay-user') || ''; } catch (e) {}
+    Remote.load();
+    if (Remote.token) { Remote.call('ping').then(startRemote, function (e) { if (e && e.code === 'auth') { Remote.clear(); showLogin(); } else { startRemote(); } }); }
+    else showLogin();
+  }
+
+  if (!(window.claude && window.claude.use) && $('sPdf')) $('sPdf').hidden = true; // PDF import needs Claude
   function boot() {
+    if (Remote.api) { bootRemote(); return; }
     if (!window.claude || typeof window.claude.use !== 'function') { startLocal('เปิดนอกระบบ Claude — ข้อมูลจะเก็บไว้ในเบราว์เซอร์เครื่องนี้'); return; }
     var fallback = setTimeout(function () { startLocal('เชื่อมฐานข้อมูลกลางไม่ได้ — ตอนนี้ข้อมูลจะเก็บไว้ในเบราว์เซอร์เครื่องนี้เท่านั้น'); }, 20000);
     window.claude.use('db').then(function (db) {
@@ -254,7 +333,7 @@
     var p = sheetId(c.tid, c.wno);
     if (S.mode === 'db') S.sheets[p] = { teacherId: c.tid, week: c.wno, rows: rows };
     Store.write('sheets/' + p, { teacherId: c.tid, week: c.wno, rows: rows, updatedAt: new Date().toISOString() })
-      .then(function () { setStatus(S.mode === 'db' ? 'ok' : 'busy', S.mode === 'db' ? 'บันทึกแล้ว' : 'บันทึกในเครื่องแล้ว'); }, writeErr);
+      .then(function () { setStatus(S.mode === 'db' || S.mode === 'remote' ? 'ok' : 'busy', S.mode === 'db' ? 'บันทึกแล้ว' : S.mode === 'remote' ? 'บันทึกแล้ว ' + clock() : 'บันทึกในเครื่องแล้ว'); }, writeErr);
   }, 700);
   var saveSlots = debounce(function () {
     if (!slotCur || !slotCur.dirty) return;
@@ -852,7 +931,15 @@
     var who = pr.teacher === 'all' ? 'ทั้งแผนก' : ((teacherById(pr.teacher) || {}).first || '');
     return ('ใบเบิกค่าสอน ' + who + ' ' + roundLabel()).replace(/[^\p{L}\p{M}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim();
   }
-  function getDownloads() { return window.claude && window.claude.use ? window.claude.use('downloads') : Promise.resolve(null); }
+  function getDownloads() {
+    if (window.claude && window.claude.use) return window.claude.use('downloads');
+    return Promise.resolve({ save: function (o) { // outside Claude: ordinary browser download
+      var ext = String(o.filename).split('.').pop().toLowerCase(), type = { json: 'application/json', html: 'text/html', pdf: 'application/pdf' }[ext] || 'application/octet-stream';
+      var blob = o.data instanceof Blob ? o.data : new Blob([o.data], { type: type + ';charset=utf-8' }), a = document.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = o.filename; document.body.append(a); a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000); return Promise.resolve();
+    } });
+  }
   function saveFile(name, data) {
     return getDownloads().then(function (dl) {
       if (!dl) { $('pState').textContent = 'มุมมองนี้ดาวน์โหลดไฟล์ไม่ได้ — ลองเปิดหน้านี้ในเบราว์เซอร์บนคอมพิวเตอร์'; return; }
@@ -1212,6 +1299,11 @@
     f.text().then(function (txt) {
       var d; try { d = JSON.parse(txt); } catch (e) { toast('ไฟล์ไม่ใช่ JSON'); return; }
       if (!d || d.app !== 'otpay') { toast('ไม่ใช่ไฟล์สำรองของระบบนี้'); return; }
+      if (!(window.claude && window.claude.use) && d.config) { // uploaded font files live in Claude only: keep the choice if it is a preset/bundled font, else use the bundled one
+        var fam = safeFam(d.config.font && d.config.font.family);
+        d.config = Object.assign({}, d.config, { fonts: [] });
+        if (!isPreset(fam) && !bundled(fam)) d.config.font = Object.assign({}, d.config.font, { family: 'TH SarabunPSK' });
+      }
       var nS = Object.keys(d.sheets || {}).length;
       return ask('นำเข้าข้อมูลหลัก + คาบสอน ' + nS + ' สัปดาห์ จากไฟล์นี้? ข้อมูลที่ซ้ำกันจะถูกเขียนทับ', 'นำเข้า').then(function (ok) {
         if (!ok) return;
