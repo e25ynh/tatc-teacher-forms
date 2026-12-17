@@ -310,6 +310,11 @@
       '</div>';
   }
 
+  /* hours the receiver claims for a mirrored row, shown beside "สอนแทน" (e.g. " นอก 3") */
+  function subHrsOwn(c) {
+    var p = []; if (c && c.hin) p.push('ใน ' + fmt(c.hin)); if (c && c.hout) p.push('นอก ' + fmt(c.hout));
+    return p.length ? ' ' + p.join(' ') : '';
+  }
   function renderWeek(ctx, W) {
     var t = ctx.teacher, cfg = ctx.cfg, w = W.week, rows = W.rows, T = W.t, h = weekHeader(ctx);
     var s = thParts(w.start), e = thParts(w.end);
@@ -335,7 +340,7 @@
       } else {
         cells += '<td class="m">' + fmtBlank(c.hin) + '</td><td class="m">' + fmtBlank(c.hout) + '</td>' +
           '<td class="m">' + (c.hout && c.mode === 'เต็ม' ? fmt(c.rate) : '') + '</td><td class="m">' + (c.hout && c.mode === 'รายหัว' ? fmt(c.rate) : '') + '</td>' +
-          '<td class="n">' + fmtBlank(c.money) + '</td><td class="n">' + (c.level === 'ปวช' ? fmtBlank(c.money) : '') + '</td><td class="n">' + (c.level === 'ปวส' ? fmtBlank(c.money) : '') + '</td><td style="text-align:center;padding:2px 1px">' + (r.subFrom ? '<div style="font-size:10.5px;line-height:1.1">' + (r.subKind === 'assign' ? 'ดูแลแทน' : 'สอนแทน') + '<br>' + esc(r.subFrom) + '</div>' : '') + '</td>';
+          '<td class="n">' + fmtBlank(c.money) + '</td><td class="n">' + (c.level === 'ปวช' ? fmtBlank(c.money) : '') + '</td><td class="n">' + (c.level === 'ปวส' ? fmtBlank(c.money) : '') + '</td><td style="text-align:center;padding:2px 1px">' + (r.subFrom ? '<div style="font-size:10.5px;line-height:1.1">' + (r.subKind === 'assign' ? 'ดูแลแทน' : 'สอนแทน') + '<br>' + esc(r.subFrom) + subHrsOwn(c) + '</div>' : '') + '</td>';
       }
       body += tro + cells + '</tr>';
     }
