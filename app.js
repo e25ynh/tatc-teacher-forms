@@ -190,6 +190,7 @@
   function startRemote(j) {
     if (j && j.features) Remote.features = j.features;
     if (j && j.user) { Remote.user = j.user; $('logoutBtn').title = 'ออกจากระบบ · แผนก ' + j.user; }
+    if ($('sConv')) $('sConv').hidden = false;
     if ($('sPdf')) $('sPdf').hidden = false; // นำเข้า PDF ผ่าน Apps Script → Claude API (ต้องตั้ง ANTHROPIC_API_KEY)
     S.mode = 'remote'; Remote.on = true; Remote.first = true; Remote.since = 0; S.sheets = {}; S.schedules = {};
     $('logoutBtn').hidden = false; setStatus('busy', 'กำลังโหลดข้อมูล…');
@@ -203,18 +204,43 @@
     setTimeout(function () { ($('loginUser').value ? $('loginPass') : $('loginUser')).focus(); }, 50);
   }
   $('loginDlg').addEventListener('cancel', function (e) { e.preventDefault(); });
+  var regMode = false;
+  function setRegMode(on) {
+    regMode = !!on;
+    $('loginTitle').textContent = on ? 'สมัครใช้งาน' : 'เข้าสู่ระบบ';
+    $('loginHint').innerHTML = on ? 'ตั้งชื่อผู้ใช้ของแผนก (ภาษาอังกฤษพิมพ์เล็ก ตัวเลข _ - ไม่เกิน 40 ตัว เช่น <b>basic-tech</b>) และรหัสผ่านอย่างน้อย 8 ตัว<br>1 แผนกสมัครได้ 1 บัญชี ใช้ร่วมกันได้หลายคน เห็นเฉพาะข้อมูลของแผนกตัวเอง · ไม่มีระบบลืมรหัสผ่าน โปรดจดไว้'
+      : 'ระบบเบิกค่าสอนเกินภาระงาน<br>ใช้ชื่อผู้ใช้และรหัสผ่านของแผนก';
+    $('loginPass2Row').hidden = !on; $('loginPass2').value = '';
+    $('loginPass').setAttribute('autocomplete', on ? 'new-password' : 'current-password');
+    $('loginGo').textContent = on ? 'สมัครและเข้าใช้งาน' : 'เข้าสู่ระบบ';
+    $('loginSwitchTxt').textContent = on ? 'มีบัญชีแผนกแล้ว?' : 'แผนกยังไม่มีบัญชี?';
+    $('loginSwitch').textContent = on ? 'เข้าสู่ระบบ' : 'สมัครใช้งาน';
+    $('loginErr').textContent = '';
+  }
+  $('loginSwitch').addEventListener('click', function (e) { e.preventDefault(); setRegMode(!regMode); });
   $('loginForm').addEventListener('submit', function (e) {
     e.preventDefault();
     var btn = $('loginGo'), u = $('loginUser').value.trim(), pw = $('loginPass').value;
     if (!u || !pw) { $('loginErr').textContent = 'กรอกชื่อผู้ใช้และรหัสผ่าน'; return; }
-    btn.disabled = true; $('loginErr').textContent = 'กำลังตรวจสอบ…';
-    Remote.call('login', { user: u, pass: pw }).then(function (j) {
-      Remote.save(j.token, $('loginRemember').checked); try { localStorage.setItem('otpay-user', u); } catch (e2) {}
+    if (regMode) {
+      if (!/^[a-z0-9_-]{1,40}$/.test(u.toLowerCase())) { $('loginErr').textContent = 'ชื่อผู้ใช้ใช้ได้เฉพาะ a-z 0-9 _ - (ไม่เกิน 40 ตัว)'; return; }
+      if (pw.length < 8) { $('loginErr').textContent = 'รหัสผ่านต้องยาวอย่างน้อย 8 ตัว'; return; }
+      if (pw !== $('loginPass2').value) { $('loginErr').textContent = 'รหัสผ่านทั้งสองช่องไม่ตรงกัน'; return; }
+    }
+    btn.disabled = true; $('loginErr').textContent = regMode ? 'กำลังสมัคร…' : 'กำลังตรวจสอบ…';
+    Remote.call(regMode ? 'register' : 'login', { user: u, pass: pw }).then(function (j) {
+      Remote.save(j.token, $('loginRemember').checked); try { localStorage.setItem('otpay-user', j.user || u); } catch (e2) {}
       $('loginDlg').close ? $('loginDlg').close() : $('loginDlg').removeAttribute('open');
-      startRemote(j);
+      setRegMode(false); startRemote(j);
     }, function (err) {
       var c = err && err.code;
-      $('loginErr').textContent = c === 'bad_login' ? 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' : c === 'locked' ? 'ใส่ผิดหลายครั้ง ระบบล็อกชั่วคราว 15 นาที' : c === 'server' ? 'ระบบหลังบ้านยังตั้งค่าไม่ครบ (' + (err.message || '') + ')' : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่';
+      $('loginErr').textContent = c === 'bad_login' ? 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' : c === 'locked' ? 'ใส่ผิดหลายครั้ง ระบบล็อกชั่วคราว 15 นาที'
+        : c === 'name_taken' ? 'ชื่อผู้ใช้นี้มีแผนกสมัครไว้แล้ว — ใช้ชื่ออื่น หรือกด "เข้าสู่ระบบ" ถ้าเป็นแผนกของคุณ'
+        : c === 'bad_name' ? 'ชื่อผู้ใช้ใช้ได้เฉพาะ a-z 0-9 _ - (ไม่เกิน 40 ตัว)'
+        : c === 'weak_pass' ? 'รหัสผ่านต้องยาว 8–100 ตัว'
+        : c === 'register_off' ? 'ปิดรับสมัครใช้งานแล้ว — ติดต่อผู้ดูแลระบบ'
+        : c === 'rate_limited' ? 'มีการสมัครถี่เกินไป รอสักครู่แล้วลองใหม่'
+        : c === 'server' ? 'ระบบหลังบ้านยังตั้งค่าไม่ครบ (' + (err.message || '') + ')' : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่';
     }).then(function () { btn.disabled = false; });
   });
   $('logoutBtn').addEventListener('click', function () {
@@ -228,7 +254,7 @@
     else showLogin();
   }
 
-  if (!(window.claude && window.claude.use) && $('sPdf')) $('sPdf').hidden = true; // PDF import needs Claude
+  if (!(window.claude && window.claude.use)) { if ($('sPdf')) $('sPdf').hidden = true; if ($('sConv')) $('sConv').hidden = true; } else if ($('sConv')) $('sConv').hidden = false; // PDF import needs Claude
   function boot() {
     if (Remote.api) { bootRemote(); return; }
     if (!window.claude || typeof window.claude.use !== 'function') { startLocal('เปิดนอกระบบ Claude — ข้อมูลจะเก็บไว้ในเบราว์เซอร์เครื่องนี้'); return; }
@@ -543,6 +569,19 @@
     });
   }
   function blobB64(b) { return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(String(r.result).split(',')[1] || ''); }; r.onerror = no; r.readAsDataURL(b); }); }
+  function pagesOf(file) { // → {n, page(no):Promise<Blob>}
+    if (/^image\//.test(file.type)) return Promise.resolve({ n: 1, page: function () { return Promise.resolve(file); } });
+    return loadPdfLib().then(function (lib) { return file.arrayBuffer().then(function (buf) { return lib.getDocument({ data: buf }).promise; }); }).then(function (doc) {
+      return { n: doc.numPages, page: function (no) {
+        return doc.getPage(no).then(function (pg) {
+          var v0 = pg.getViewport({ scale: 1 }), sc = Math.min(2.5, 1700 / Math.max(v0.width, v0.height)), vp = pg.getViewport({ scale: sc });
+          var cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
+          var cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
+          return pg.render({ canvasContext: cx, viewport: vp }).promise.then(function () { return canvasBlob(cv); });
+        });
+      } };
+    });
+  }
   function remoteSample() { // เรียก Claude ผ่านแบ็กเอนด์ Apps Script (action: parse)
     return {
       limits: function () { return Promise.resolve({ images: true }); },
@@ -558,7 +597,9 @@
     'กติกา: dow 1=จันทร์ 2=อังคาร 3=พุธ 4=พฤหัสบดี 5=ศุกร์ 6=เสาร์ 0=อาทิตย์ · type "ท"=ทฤษฎี "ป"=ปฏิบัติ ถ้าไม่ระบุใช้ ""',
     'ถ้าคาบเดียวกันมีทั้งทฤษฎีและปฏิบัติ (เช่น ท-ป 1-2 หรือ 1-2-3) ให้แยกเป็น 2 รายการต่อกัน: ทฤษฎีก่อน แล้วปฏิบัติ แบ่งเวลาตามจำนวนชั่วโมง',
     'เวลาใช้รูปแบบ HH.MM 24 ชั่วโมง · hours = จำนวนชั่วโมงของรายการนั้น · group ใช้ชื่อกลุ่มตามเอกสาร ถ้ามีหลายกลุ่มเรียนพร้อมกันคั่นด้วยจุลภาค',
-    'ข้ามช่องที่ไม่ใช่การสอน เช่น พักเที่ยง กิจกรรมหน้าเสาธง ประชุม · ห้ามเดาข้อมูลที่ไม่มีในเอกสาร ถ้าอ่านไม่ชัดให้ใส่ค่าที่เห็นใกล้เคียงที่สุด'
+    'ข้ามช่องที่ไม่ใช่การสอน เช่น พักเที่ยง กิจกรรมหน้าเสาธง ประชุม · ห้ามเดาข้อมูลที่ไม่มีในเอกสาร ถ้าอ่านไม่ชัดให้ใส่ค่าที่เห็นใกล้เคียงที่สุด',
+    'ช่องที่ผสานหลายคาบ (เส้นขอบกว้างกี่คาบ) ให้ start/end ครอบทุกคาบนั้น · group ไม่ต้องใส่คำว่า Ex หรือจำนวนนักเรียนในวงเล็บ',
+    'ถ้ามุมบนขวาเขียน "สัปดาห์ที่ X - Y" ให้ใส่ "weeks":"X-Y" · ถ้าหัวตารางมีรายวิชาพร้อมช่อง "ช" (ชั่วโมง/สัปดาห์) ให้ใส่ "totals":{"รหัสวิชา":ชั่วโมงในช่อง ช} ไว้ตรวจความถูกต้อง'
   ].join('\n');
   function hm(x) { var m = String(x || '').trim().replace(':', '.').match(/^(\d{1,2})\.?(\d{2})?$/); return m ? ('0' + m[1]).slice(-2) + '.' + (m[2] || '00') : String(x || '').trim(); }
   function impDialog() { return $('impDlg'); }
@@ -584,10 +625,7 @@
         return smp.json(ask, { images: useImg ? inp.images : undefined, signal: ac.signal, modelTier: 'complex' });
       });
     }).then(function (res) {
-      var list = (res && Array.isArray(res.slots) ? res.slots : []).filter(function (x) { return x && (x.subject || x.group); }).map(function (x) {
-        var d = Number(x.dow); if (!(d >= 0 && d <= 6)) d = 1;
-        return { dow: d, type: x.type === 'ท' || x.type === 'ป' ? x.type : '', subject: String(x.subject || '').trim(), name: String(x.name || '').trim(), group: String(x.group || '').trim(), time: hm(x.start) + '-' + hm(x.end), hours: Number(x.hours) || 0 };
-      }).sort(function (a, b) { return ((a.dow || 7) - (b.dow || 7)) || a.time.localeCompare(b.time); });
+      var list = slotsFromResult(res);
       if (!list.length) throw { code: 'empty' };
       impPreview(tid, list, res.teacher || '');
     }).catch(function (err) {
@@ -603,6 +641,127 @@
       impShow([h('p', { class: 'note bad', text: txt }), h('div', { class: 'row', style: 'justify-content:flex-end' }, impCloseBtn())]);
     });
   });
+  var DOW_TH = { 'อา': 0, 'จ': 1, 'อ': 2, 'พ': 3, 'พฤ': 4, 'ศ': 5, 'ส': 6 };
+  function slotsFromResult(res) { // {teacher, slots:[{dow,type,subject,name,group,start,end|time,hours}]} → รายการที่ตรวจแล้ว
+    var arr = Array.isArray(res) ? res : (res && Array.isArray(res.slots) ? res.slots : []);
+    return arr.filter(function (x) { return x && (x.subject || x.group); }).map(function (x) {
+      var d = typeof x.dow === 'string' && DOW_TH[x.dow.replace(/[\s.]/g, '')] !== undefined ? DOW_TH[x.dow.replace(/[\s.]/g, '')] : Number(x.dow);
+      if (!(d >= 0 && d <= 6)) d = 1;
+      var tm = x.start || x.end ? hm(x.start) + '-' + hm(x.end) : String(x.time || '').replace(/\s/g, '');
+      return { dow: d, type: x.type === 'ท' || x.type === 'ป' ? x.type : '', subject: String(x.subject || '').trim(), name: String(x.name || '').trim(), group: String(x.group || '').trim(), time: tm, hours: Number(x.hours) || 0 };
+    }).sort(function (a, b) { return ((a.dow || 7) - (b.dow || 7)) || a.time.localeCompare(b.time); });
+  }
+  $('sJson').addEventListener('click', function () { if (!slotCur || S.readOnly) return; $('sJsonFile').value = ''; $('sJsonFile').click(); });
+  $('sJsonFile').addEventListener('change', function (e) {
+    var file = e.target.files && e.target.files[0]; if (!file || !slotCur) return;
+    var tid = slotCur.tid;
+    file.text().then(function (txt) {
+      var res; try { res = JSON.parse(txt); } catch (err) { throw { code: 'bad_json' }; }
+      if (res && Array.isArray(res.timetables)) { impChoose(tid, res.timetables); return; }
+      var list = slotsFromResult(res); if (!list.length) throw { code: 'empty' };
+      impPreview(tid, list, (res && res.teacher) || '');
+    }).catch(function (err) {
+      var c = err && err.code;
+      impShow([h('p', { class: 'note bad', text: c === 'bad_json' ? 'อ่านไฟล์ไม่ได้ — ต้องเป็นไฟล์ JSON ตารางสอน' : c === 'empty' ? 'ไม่พบรายการคาบสอนในไฟล์ (ต้องมี slots ที่มี subject หรือ group)' : 'อ่านไฟล์ไม่สำเร็จ' }), h('div', { class: 'row', style: 'justify-content:flex-end' }, impCloseBtn())]);
+    });
+  });
+  /* ---------- แปลง PDF/ภาพสแกน → ไฟล์ JSON (ครู 1 คนต่อ 1 หน้า) ---------- */
+  function parseRange(txt, n) {
+    txt = String(txt || '').replace(/[\s]/g, ''); var out = [];
+    if (!txt) { for (var i = 1; i <= n; i++) out.push(i); return out; }
+    txt.split(',').forEach(function (part) {
+      var m = part.match(/^(\d+)(?:-(\d+))?$/); if (!m) return;
+      var a = Number(m[1]), b = m[2] ? Number(m[2]) : a; for (var k = Math.max(1, a); k <= Math.min(n, b); k++) if (out.indexOf(k) < 0) out.push(k);
+    });
+    return out.sort(function (a, b) { return a - b; });
+  }
+  function slotOut(x) { var tm = String(x.time || '').split('-'); return { dow: x.dow, type: x.type, subject: x.subject, name: x.name, group: x.group, start: tm[0] || '', end: tm[1] || '', hours: x.hours }; }
+  function dlJson(name, obj) {
+    var a = document.createElement('a'), url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 1)], { type: 'application/json' }));
+    a.href = url; a.download = name.replace(/[^\u0E00-\u0E7Fa-zA-Z0-9 ._-]/g, '') || 'timetable.json'; document.body.append(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1500);
+  }
+  var CONV_ERR = function (err) {
+    var c = err && err.code;
+    return c === 'no_sample' || c === 'not_granted' ? 'หน้านี้ยังเรียกใช้ Claude อ่านไฟล์ไม่ได้ (ต้องเข้าสู่ระบบก่อน หรือเปิดใน claude.ai)'
+      : c === 'no_key' ? 'ยังไม่ได้เปิดใช้การอ่าน PDF — ผู้ดูแลต้องใส่ ANTHROPIC_API_KEY ใน Script Properties ของ Apps Script (ดูคู่มือติดตั้ง)'
+      : c === 'rate_limited' ? 'ครบโควตาต่อวันของแผนก (40 หน้า/วัน) หรือใช้งานถี่เกินไป — ลองใหม่ภายหลัง'
+      : c === 'too_big' ? 'หน้านี้ใหญ่เกินไป' : c === 'bad_reply' ? 'Claude ตอบกลับในรูปแบบที่อ่านไม่ได้' : 'อ่านไม่สำเร็จ' + (err && err.message ? ': ' + err.message : '');
+  };
+  $('sConv').addEventListener('click', function () { $('sConvFile').value = ''; $('sConvFile').click(); });
+  $('sConvFile').addEventListener('change', function (e) {
+    var file = e.target.files && e.target.files[0]; if (!file) return;
+    var ac = new AbortController(), msg = h('p', null, h('span', { class: 'spin' }), h('span', { text: 'กำลังเปิดไฟล์ ' + file.name + ' …' }));
+    impShow([msg, h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { class: 'btn', text: 'ยกเลิก', onclick: function () { ac.abort(); impClose(); } }))]);
+    var sample = window.claude && window.claude.use ? window.claude.use('sample') : Remote.on ? Promise.resolve(remoteSample()) : Promise.resolve(null);
+    Promise.all([sample, pagesOf(file)]).then(function (r) {
+      if (ac.signal.aborted) return;
+      var smp = r[0], pg = r[1]; if (!smp) throw { code: 'no_sample' };
+      var rng = h('input', { type: 'text', placeholder: 'ว่าง = ทุกหน้า เช่น 3-10', style: 'width:11em' });
+      impShow([
+        h('p', { text: 'ไฟล์ "' + file.name + '" มี ' + pg.n + ' หน้า' }),
+        h('p', { class: 'muted small', text: 'ให้ Claude อ่านทีละหน้า (1 หน้า = ครู 1 คน) ใช้โควตา 1 ครั้ง/หน้า จากโควตา 40 ครั้ง/วัน/แผนก — ถ้าหน้าแรกๆ เป็นหน้าปก ให้ระบุเฉพาะหน้าตารางสอน' }),
+        h('label', null, 'แปลงหน้าที่ ', rng),
+        h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:12px;gap:8px' }, impCloseBtn('ยกเลิก'), h('button', { class: 'btn pri', text: 'เริ่มแปลง', onclick: function () { runConv(file, smp, pg, parseRange(rng.value, pg.n)); } }))
+      ]);
+    }).catch(function (err) { if (!ac.signal.aborted) impShow([h('p', { class: 'note bad', text: CONV_ERR(err) }), h('div', { class: 'row', style: 'justify-content:flex-end' }, impCloseBtn())]); });
+  });
+  function runConv(file, smp, pg, pages) {
+    if (!pages.length) { toast('ไม่พบหมายเลขหน้าที่ระบุ'); return; }
+    var ac = new AbortController(), msg = h('p', null, h('span', { class: 'spin' }), h('span', { text: '' })), rows = [], fatal = null;
+    impShow([msg, h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { class: 'btn', text: 'ยกเลิก', onclick: function () { ac.abort(); impClose(); } }))]);
+    var chain = Promise.resolve();
+    pages.forEach(function (no, i) {
+      chain = chain.then(function () {
+        if (ac.signal.aborted || fatal) return;
+        msg.lastChild.textContent = 'กำลังอ่านหน้า ' + no + ' (' + (i + 1) + '/' + pages.length + ') … หน้าละประมาณ 20–60 วินาที';
+        return pg.page(no).then(function (b) {
+          return smp.json(IMP_PROMPT + '\n\nอ่านเฉพาะหน้านี้หน้าเดียว (ครู 1 คน) ถ้าหน้านี้ไม่ใช่ตารางสอนให้ตอบ {"teacher":"","slots":[]}', { images: [b], signal: ac.signal, modelTier: 'complex' });
+        }).then(function (res) {
+          var list = slotsFromResult(res), sums = {}, warn = [];
+          list.forEach(function (x) { if (x.subject) sums[x.subject] = (sums[x.subject] || 0) + x.hours; });
+          if (res && res.totals && typeof res.totals === 'object') Object.keys(res.totals).forEach(function (c) { var want = Number(res.totals[c]); if (want && Math.abs((sums[c] || 0) - want) > 0.01) warn.push(c + ': ในตาราง ' + fmtN(sums[c] || 0) + ' ชม. ≠ หัวตาราง ' + fmtN(want)); });
+          rows.push({ page: no, teacher: String((res && res.teacher) || ''), weeks: String((res && res.weeks) || ''), slots: list, warn: warn, hours: list.reduce(function (a, x) { return a + x.hours; }, 0) });
+        }, function (err) {
+          if (ac.signal.aborted) return;
+          var c = err && err.code;
+          if (c === 'auth' || c === 'no_key' || c === 'rate_limited' || c === 'no_sample') { fatal = err; return; }
+          rows.push({ page: no, teacher: '', weeks: '', slots: [], warn: [], fail: CONV_ERR(err), hours: 0 });
+        });
+      });
+    });
+    chain.then(function () {
+      if (ac.signal.aborted) return;
+      var ok = rows.filter(function (r) { return r.slots.length; });
+      var tb = h('table'); tb.append(h('tr', null, h('th', { text: 'หน้า' }), h('th', { text: 'ครู' }), h('th', { text: 'สัปดาห์' }), h('th', { class: 'c', text: 'คาบ' }), h('th', { class: 'c', text: 'ชม.' }), h('th', { text: 'ผลตรวจ' })));
+      rows.forEach(function (r) {
+        tb.append(h('tr', { class: r.warn.length || r.fail ? 'new' : '' }, h('td', { text: String(r.page) }), h('td', { text: r.teacher || '—' }), h('td', { text: r.weeks || '—' }), h('td', { class: 'c', text: String(r.slots.length) }), h('td', { class: 'c', text: fmtN(r.hours) }),
+          h('td', { text: r.fail ? '✗ ' + r.fail : r.warn.length ? '⚠ ' + r.warn.join(' · ') : r.slots.length ? '✓ ชั่วโมงตรงหัวตาราง' : 'ข้าม (ไม่พบตารางสอน)' })));
+      });
+      var nodes = [];
+      if (fatal) nodes.push(h('p', { class: 'note bad', text: 'หยุดกลางทาง: ' + CONV_ERR(fatal) + (ok.length ? ' · ผลที่อ่านได้แล้วดาวน์โหลดได้ด้านล่าง' : '') }));
+      nodes.push(h('p', { class: 'muted small', text: 'แปลงแล้ว ' + ok.length + ' จาก ' + pages.length + ' หน้า — ตรวจชื่อครู ชั่วโมง และแถวที่มี ⚠ ก่อนใช้ (นำเข้าแล้วก็ยังดูตัวอย่างและแก้ได้อีกรอบ)' }), h('div', { class: 'tw' }, tb));
+      var btns = [impCloseBtn()];
+      if (ok.length) btns.push(h('button', { class: 'btn pri', text: '⬇ ดาวน์โหลดไฟล์ JSON', onclick: function () {
+        var tts = ok.map(function (r) { return { teacher: r.teacher, weeks: r.weeks, source: file.name + ' หน้า ' + r.page, slots: r.slots.map(slotOut) }; });
+        var base = file.name.replace(/\.[^.]+$/, '');
+        if (tts.length === 1) dlJson('ตารางสอน ' + (tts[0].teacher || base) + (tts[0].weeks ? ' สัปดาห์' + tts[0].weeks : '') + '.json', tts[0]);
+        else dlJson('ตารางสอน ' + base + '.json', { timetables: tts });
+      } }));
+      nodes.push(h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:12px;gap:8px' }, btns));
+      impShow(nodes);
+    });
+  }
+  function impChoose(tid, tts) { // ไฟล์ JSON ที่มีตารางหลายคน/หลายช่วงสัปดาห์: เลือกอันที่จะนำเข้า
+    var t = teacherById(tid), first = t && t.first || '###', rows = tts.map(function (tt) { return { tt: tt, list: slotsFromResult(tt) }; }).filter(function (r) { return r.list.length; });
+    if (!rows.length) throw { code: 'empty' };
+    var mine = rows.filter(function (r) { return String(r.tt.teacher || '').indexOf(first) >= 0; });
+    var btn = function (r) {
+      var hrs = r.list.reduce(function (a, x) { return a + x.hours; }, 0);
+      return h('button', { class: 'btn' + (mine.indexOf(r) >= 0 ? ' pri' : ''), style: 'display:block;width:100%;text-align:left;margin:6px 0', text: (r.tt.teacher || '(ไม่ระบุชื่อ)') + (r.tt.weeks ? ' · สัปดาห์ ' + r.tt.weeks : '') + ' · ' + r.list.length + ' คาบ ' + fmtN(hrs) + ' ชม.', onclick: function () { impPreview(tid, r.list, r.tt.teacher || ''); } });
+    };
+    impShow([h('p', { text: 'ไฟล์นี้มีตารางสอน ' + rows.length + ' ชุด — เลือกชุดที่จะนำเข้าให้ ' + teacherName(t) + (mine.length ? ' (ชุดที่ชื่อตรงกันเป็นปุ่มสีเด่น)' : ' (ไม่พบชื่อที่ตรงกัน ตรวจให้ดีว่าเลือกถูกคน)') }), h('div', null, rows.map(btn)), h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:8px' }, impCloseBtn('ยกเลิก'))]);
+  }
   function teacherName(t) { return t ? ((t.prefix || '') + (t.first || '') + ' ' + (t.last || '')).trim() : ''; }
   function impPreview(tid, list, docName) {
     var t = teacherById(tid), I = idx(), known = function (c) { return !!I.subject(c); };
