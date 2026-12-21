@@ -6,6 +6,8 @@
  * ตั้งค่า: Project Settings (ไอคอนเฟือง) › Script Properties › เพิ่มทีละแผนก
  *   ชื่อคุณสมบัติ  USER:ชื่อผู้ใช้   ค่า = รหัสผ่านของแผนกนั้น   (เช่น  USER:basic-tech = รหัสผ่าน)
  *   (ชื่อผู้ใช้ใช้ a-z 0-9 _ - ได้ ไม่เกิน 40 ตัว; แบบเดิม USERNAME + PASSWORD ยังใช้ได้ เป็น 1 แผนก)
+ * สมัครใช้งานเองจากหน้าล็อกอิน (action: register) เปิดไว้ตามค่าเริ่มต้น — 1 ชื่อแผนก = 1 บัญชี ซ้ำไม่ได้
+ *   ปิดการสมัคร: เพิ่ม Script Property  REGISTER = off   (แผนกที่สมัครแล้วจะเห็นเป็น USER:ชื่อ ลบ/เปลี่ยนรหัสได้ที่นั่น)
  * ไม่บังคับ: ANTHROPIC_API_KEY = คีย์ API ของ Anthropic เพื่อเปิดปุ่ม "นำเข้าจาก PDF" ตารางสอน
  * แล้ว Deploy › New deployment › Web app (Execute as: Me, Who has access: Anyone)
  * ดูขั้นตอนเต็มใน README.md
@@ -25,6 +27,7 @@ function doPost(e) {
   try {
     var req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     if (req.action === 'login') return out_(login_(req));
+    if (req.action === 'register') return out_(register_(req));
     var user = checkToken_(req.token);
     if (!user) return out_({ ok: false, error: 'auth' });
     if (req.action === 'list') return out_(list_(user, Number(req.since) || 0));
@@ -47,15 +50,40 @@ function secret_() {
   return secret;
 }
 
-// รายชื่อแผนกทั้งหมด: {ชื่อผู้ใช้: รหัสผ่าน}
-function users_() {
-  var all = PropertiesService.getScriptProperties().getProperties(), u = {};
+// รายชื่อแผนกทั้งหมดจาก Script Properties: {ชื่อผู้ใช้: รหัสผ่าน}
+function usersFrom_(all) {
+  var u = {};
   Object.keys(all).forEach(function (k) {
     if (k.indexOf('USER:') === 0) { var n = k.slice(5).trim().toLowerCase(); if (USER_RE.test(n) && all[k]) u[n] = String(all[k]); }
   });
   if (all.USERNAME && all.PASSWORD) { var n0 = String(all.USERNAME).trim().toLowerCase(); if (USER_RE.test(n0) && !u[n0]) u[n0] = String(all.PASSWORD); }
-  if (!Object.keys(u).length) throw new Error('ยังไม่ได้ตั้งผู้ใช้ — เพิ่ม USER:ชื่อผู้ใช้ ใน Script Properties');
   return u;
+}
+function registerOn_(all) { return String((all || PropertiesService.getScriptProperties().getProperties()).REGISTER || '').trim().toLowerCase() !== 'off'; }
+function users_() {
+  var all = PropertiesService.getScriptProperties().getProperties(), u = usersFrom_(all);
+  if (!Object.keys(u).length && !registerOn_(all)) throw new Error('ยังไม่ได้ตั้งผู้ใช้ — เพิ่ม USER:ชื่อผู้ใช้ ใน Script Properties');
+  return u;
+}
+
+// สมัครใช้งานเอง: 1 ชื่อแผนก = 1 รหัสผ่าน (ชื่อซ้ำสมัครไม่ได้) แล้วล็อกอินให้ทันที
+var REG_PER_HOUR = 20;           // กันสมัครรัวๆ (รวมทุกเครื่อง)
+var MIN_PASS = 8;
+function register_(req) {
+  var P = PropertiesService.getScriptProperties();
+  if (!registerOn_(P.getProperties())) return { ok: false, error: 'register_off' };
+  var name = String(req.user || '').trim().toLowerCase(), pw = String(req.pass || '');
+  if (!USER_RE.test(name)) return { ok: false, error: 'bad_name' };
+  if (pw.length < MIN_PASS || pw.length > 100) return { ok: false, error: 'weak_pass' };
+  var cache = CacheService.getScriptCache(), ck = 'regs:' + Utilities.formatDate(new Date(), 'UTC', 'yyyyMMddHH'), cnt = Number(cache.get(ck) || 0);
+  if (cnt >= REG_PER_HOUR) return { ok: false, error: 'rate_limited' };
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    if (usersFrom_(P.getProperties())[name]) return { ok: false, error: 'name_taken' };
+    P.setProperty('USER:' + name, pw);
+  } finally { lock.releaseLock(); }
+  cache.put(ck, String(cnt + 1), 3600);
+  return { ok: true, token: makeToken_(name, pw), days: TOKEN_DAYS, user: name, features: features_(), registered: true };
 }
 
 function login_(req) {

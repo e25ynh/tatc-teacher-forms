@@ -10,6 +10,7 @@
 ## ข้อควรรู้
 - `pay-claim/` เปิดนอก Claude ได้แล้ว: ใส่ URL ของ Apps Script ใน `config.js` (`api`) หน้าล็อกอินจะขึ้นและข้อมูลซิงก์ทุกเครื่อง ถ้าเว้น `api` ว่างไว้ จะทำงานแบบเดิมบน Claude artifact
 - ล็อกอินแบบ 1 แผนก 1 ชื่อผู้ใช้ (ใช้ร่วมกันได้กี่คนก็ได้ แต่ละแผนกเห็นเฉพาะข้อมูลตัวเอง) เพิ่มแผนกด้วย Script Properties `USER:ชื่อ` = รหัสผ่าน
+- หน้าล็อกอินมี “สมัครใช้งาน” (แผนกสมัครเอง 1 ชื่อ = 1 บัญชี ปิดได้ด้วย Script Property `REGISTER=off`) และมีปุ่ม “แปลง PDF เป็นไฟล์ JSON” (ต้องมีคีย์ API)
 - นอก Claude ปุ่มนำเข้า PDF ตารางสอนใช้ผ่าน Claude API ได้ถ้าตั้ง `ANTHROPIC_API_KEY` ใน Apps Script (ดูคู่มือ) และใช้ฟอนต์ที่อัปโหลดเองไม่ได้ (มี TH SarabunPSK แถมให้)
 - `pay-claim/backend/seed-backup.json` คือข้อมูลของแผนกที่ใช้นำเข้าครั้งแรก มีชื่อ ที่อยู่ ตำแหน่งครู จึงควรเก็บไว้ใน repo **private** เท่านั้น ถ้าจะทำ GitHub Pages ให้แยก repo public ที่มีเฉพาะหน้าเว็บ
 - `pay-claim/dev/render.js` และ `test.js` เป็นสคริปต์ทดสอบการเรนเดอร์ ใช้ Node + Playwright

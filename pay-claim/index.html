@@ -125,7 +125,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--acc);outline-off
     <details class="box" id="slotBox">
       <summary>ตารางสอนประจำสัปดาห์ของครูคนนี้ (ตั้งครั้งเดียว แล้วกด “ดึงจากตารางสอนประจำ” ทุกสัปดาห์)</summary>
       <div class="slots"><div class="rows" id="sRows"></div></div>
-      <div class="row" style="margin-top:8px"><button class="btn" id="sAdd">+ เพิ่มคาบประจำ</button><button class="btn" id="sPdf">📄 นำเข้าจาก PDF (RMS / ไฟล์สแกน)</button><input type="file" id="sPdfFile" accept="application/pdf,image/*" hidden><span class="muted small" id="sState"></span></div>
+      <div class="row" style="margin-top:8px"><button class="btn" id="sAdd">+ เพิ่มคาบประจำ</button><button class="btn" id="sPdf">📄 นำเข้าจาก PDF (RMS / ไฟล์สแกน)</button><input type="file" id="sPdfFile" accept="application/pdf,image/*" hidden><button class="btn" id="sConv" hidden title="ให้ Claude อ่านไฟล์ PDF/ภาพสแกนตารางสอน (ครู 1 คนต่อ 1 หน้า) แล้วดาวน์โหลดเป็นไฟล์ JSON">🔄 แปลง PDF เป็นไฟล์ JSON</button><input type="file" id="sConvFile" accept="application/pdf,image/*" hidden><button class="btn" id="sJson" title="ไฟล์ JSON ตารางสอน (ให้ Claude แปลงจาก PDF ให้ได้)">📥 นำเข้าจากไฟล์ JSON</button><input type="file" id="sJsonFile" accept=".json,application/json" hidden><span class="muted small" id="sState"></span></div>
     </details>
   </section>
 
@@ -199,7 +199,7 @@ dialog.about ul{margin:6px 0 0;padding-left:20px;font-size:13.5px;color:var(--mu
 <footer class="credit">
   <span>พัฒนาโดย <b>นายธรณ์ภาคย์ เสถียรนนทภัทร์</b></span>
   <span>แผนกวิชาเทคนิคพื้นฐาน วิทยาลัยเทคนิคสัตหีบ</span>
-  <span>เวอร์ชัน 1.0 · ธันวาคม 2569</span>
+  <span>เวอร์ชัน 1.0 · ธันวาคม 2569 · รุ่น 21b</span>
   <button type="button" id="aboutBtn">เกี่ยวกับระบบ</button>
 </footer>
 <dialog class="about" id="aboutDlg">
@@ -231,13 +231,15 @@ dialog.about ul{margin:6px 0 0;padding-left:20px;font-size:13.5px;color:var(--mu
 
 <dialog id="loginDlg" class="login">
   <form id="loginForm" autocomplete="on">
-    <h2>เข้าสู่ระบบ</h2>
-    <p class="muted small" style="margin:0 0 12px">ระบบเบิกค่าสอนเกินภาระงาน · แผนกวิชาเทคนิคพื้นฐาน<br>ใช้ชื่อผู้ใช้และรหัสผ่านของแผนก (สอบถามผู้ดูแลระบบ)</p>
+    <h2 id="loginTitle">เข้าสู่ระบบ</h2>
+    <p class="muted small" id="loginHint" style="margin:0 0 12px">ระบบเบิกค่าสอนเกินภาระงาน<br>ใช้ชื่อผู้ใช้และรหัสผ่านของแผนก</p>
     <label class="f">ชื่อผู้ใช้<input id="loginUser" name="username" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
     <label class="f">รหัสผ่าน<input id="loginPass" type="password" name="password" autocomplete="current-password"></label>
+    <label class="f" id="loginPass2Row" hidden>ยืนยันรหัสผ่าน<input id="loginPass2" type="password" autocomplete="new-password"></label>
     <label style="display:flex;gap:8px;align-items:center;margin:10px 0;font-size:14px"><input type="checkbox" id="loginRemember" checked> จำการเข้าสู่ระบบในเครื่องนี้ (30 วัน)</label>
     <div id="loginErr" class="small" style="color:#b3261e;min-height:1.4em" role="alert"></div>
     <button class="btn pri" id="loginGo" type="submit" style="width:100%;margin-top:6px">เข้าสู่ระบบ</button>
+    <p class="small" style="text-align:center;margin:12px 0 0"><span id="loginSwitchTxt">แผนกยังไม่มีบัญชี?</span> <a href="#" id="loginSwitch">สมัครใช้งาน</a></p>
   </form>
 </dialog>
 <style>
@@ -270,8 +272,8 @@ dialog.imp .spin{display:inline-block;width:14px;height:14px;border:2px solid va
 <div id="toast" hidden></div>
 <div id="modal" class="modal" hidden><div class="card"><p id="modalText" style="margin-top:0"></p><div class="row" style="justify-content:flex-end"><button class="btn" id="modalNo">ยกเลิก</button><button class="btn pri" id="modalYes">ตกลง</button></div></div></div>
 
-<script src="config.js"></script>
-<script src="core.js"></script>
-<script src="app.js"></script>
+<script src="config.js?v=20261221b"></script>
+<script src="core.js?v=20261221b"></script>
+<script src="app.js?v=20261221b"></script>
 </body>
 </html>
