@@ -28,12 +28,14 @@ function doPost(e) {
     var req = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     if (req.action === 'login') return out_(login_(req));
     if (req.action === 'register') return out_(register_(req));
+    if (req.action === 'reset') return out_(reset_(req));
     var user = checkToken_(req.token);
     if (!user) return out_({ ok: false, error: 'auth' });
     if (req.action === 'list') return out_(list_(user, Number(req.since) || 0));
     if (req.action === 'setMany') return out_(setMany_(user, req.docs || []));
     if (req.action === 'del') return out_(setMany_(user, [{ path: req.path, deleted: true }]));
     if (req.action === 'parse') return out_(parse_(user, req));
+    if (req.action === 'newrecovery') return out_(newRecovery_(user, req));
     if (req.action === 'ping') return out_({ ok: true, user: user, features: features_() });
     return out_({ ok: false, error: 'bad_action' });
   } catch (err) {
@@ -81,9 +83,56 @@ function register_(req) {
   try {
     if (usersFrom_(P.getProperties())[name]) return { ok: false, error: 'name_taken' };
     P.setProperty('USER:' + name, pw);
+    var recovery = setRecovery_(name);
   } finally { lock.releaseLock(); }
   cache.put(ck, String(cnt + 1), 3600);
-  return { ok: true, token: makeToken_(name, pw), days: TOKEN_DAYS, user: name, features: features_(), registered: true };
+  return { ok: true, token: makeToken_(name, pw), days: TOKEN_DAYS, user: name, features: features_(), registered: true, recovery: recovery };
+}
+
+/* ---------------- ลืมรหัสผ่าน: รหัสกู้คืน ----------------
+ * ตอนสมัคร (และกด 🔑 รหัสกู้คืน ในแอป) ระบบสร้างรหัสกู้คืน 16 ตัว แสดงให้เห็นครั้งเดียว เก็บเฉพาะค่าแฮชไว้ที่ Script Property  REC:ชื่อ
+ * ลืมรหัสผ่าน → กรอกชื่อผู้ใช้ + รหัสกู้คืน + รหัสผ่านใหม่ (ใช้ได้ครั้งเดียว ระบบออกรหัสกู้คืนใหม่ให้ทันที)
+ * บัญชีที่ผู้ดูแลตั้งเอง/สมัครก่อนมีระบบนี้ ยังไม่มี REC: → ล็อกอินแล้วกด 🔑 รหัสกู้คืน เพื่อสร้าง หรือให้ผู้ดูแลเปลี่ยนค่า USER:ชื่อ ให้ */
+var REC_ALPHA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+function newRecoveryCode_() {
+  var u = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ''), out = '';
+  for (var i = 0; i < 16; i++) out += REC_ALPHA.charAt(parseInt(u.substr(i * 2, 2), 16) % REC_ALPHA.length);
+  return out.replace(/(.{4})(?=.)/g, '$1-');
+}
+function recHash_(name, code) {
+  var c = String(code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature('rec|' + name + '|' + c, secret_()));
+}
+function setRecovery_(name) { var code = newRecoveryCode_(); PropertiesService.getScriptProperties().setProperty('REC:' + name, recHash_(name, code)); return code; }
+
+function reset_(req) {
+  var P = PropertiesService.getScriptProperties(), cache = CacheService.getScriptCache();
+  var name = String(req.user || '').trim().toLowerCase(), pw = String(req.pass || '');
+  if (!USER_RE.test(name)) return { ok: false, error: 'bad_name' };
+  var key = 'rfails:' + name, fails = Number(cache.get(key) || 0);
+  if (fails >= MAX_FAILS) return { ok: false, error: 'locked' };
+  if (pw.length < MIN_PASS || pw.length > 100) return { ok: false, error: 'weak_pass' };
+  var lock = LockService.getScriptLock(); lock.waitLock(20000);
+  var recovery;
+  try {
+    var all = P.getProperties();
+    if (!usersFrom_(all)[name]) { cache.put(key, String(fails + 1), LOCK_SECONDS); return { ok: false, error: 'bad_code' }; }
+    if (!all['REC:' + name]) return { ok: false, error: 'no_recovery' };
+    if (!safeEq_(all['REC:' + name], recHash_(name, req.code))) { cache.put(key, String(fails + 1), LOCK_SECONDS); return { ok: false, error: 'bad_code' }; }
+    P.setProperty('USER:' + name, pw);          // เปลี่ยนรหัสผ่าน → โทเค็นเดิมของแผนกนี้ใช้ไม่ได้ทุกเครื่อง
+    recovery = setRecovery_(name);
+  } finally { lock.releaseLock(); }
+  cache.remove(key); cache.remove('fails:' + name);
+  return { ok: true, token: makeToken_(name, pw), days: TOKEN_DAYS, user: name, features: features_(), recovery: recovery };
+}
+
+// ล็อกอินอยู่แล้ว ขอรหัสกู้คืนใหม่ (ต้องยืนยันรหัสผ่านปัจจุบัน) — รหัสเก่าใช้ไม่ได้อีก
+function newRecovery_(user, req) {
+  var cache = CacheService.getScriptCache(), key = 'fails:' + user, fails = Number(cache.get(key) || 0);
+  if (fails >= MAX_FAILS) return { ok: false, error: 'locked' };
+  if (!safeEq_(users_()[user] || '', String(req.pass || ''))) { cache.put(key, String(fails + 1), LOCK_SECONDS); return { ok: false, error: 'bad_login' }; }
+  cache.remove(key);
+  return { ok: true, recovery: setRecovery_(user) };
 }
 
 function login_(req) {
