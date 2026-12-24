@@ -57,6 +57,165 @@
   /* ---------------- state ---------------- */
   var S = { config: null, teachers: null, subjects: null, groups: null, sheets: {}, schedules: {}, loaded: {}, readOnly: false, mode: '' };
   var MASTER = ['config', 'teachers', 'subjects', 'groups'];
+  /* ค่าตั้งต้น: ใส่ให้อัตโนมัติเมื่อแผนก/เครื่องนั้นยังไม่มีข้อมูลตั้งค่าเลย (สัปดาห์/ปฏิทิน ผู้ลงนาม อัตรา & สถานศึกษา ฟอนต์เอกสาร)
+     ไม่รวม ครูผู้สอน / รายวิชา / กลุ่มผู้เรียน และไม่ใส่ที่อยู่ — แก้ได้ที่แท็บ ข้อมูลหลัก */
+  var DEFAULT_CONFIG = {
+    "college": "วิทยาลัยเทคนิคสัตหีบ",
+    "province": "จังหวัดชลบุรี",
+    "dept": "",
+    "address": "",
+    "term": "2/2569",
+    "rates": {
+      "ปวช": 200,
+      "ปวส": 270
+    },
+    "perhead": {
+      "ทฤษฎีปวช": {
+        "min": 0,
+        "rate": 5
+      },
+      "ทฤษฎีปวส": {
+        "min": 0,
+        "rate": 7
+      },
+      "ปฏิบัติปวช": {
+        "min": 0,
+        "rate": 10
+      },
+      "ปฏิบัติปวส": {
+        "min": 0,
+        "rate": 14
+      }
+    },
+    "approvers": [
+      {
+        "name": "",
+        "title": "หัวหน้าแผนกวิชา"
+      },
+      {
+        "name": "นางสาวศิริมา ทานน",
+        "title": "หัวหน้างานพัฒนาหลักสูตรและการจัดการเรียนรู้"
+      },
+      {
+        "name": "นางสาวประกายวรรณ ธรรมสังวาลย์",
+        "title": "หัวหน้างานบริหารและพัฒนาทรัพยากรบุคคล"
+      },
+      {
+        "name": "นางปริญญารัตน์ แก้วยศ",
+        "title": "หัวหน้างานการเงิน"
+      },
+      {
+        "name": "นายบดีรัฏฐ์ ฐิติวิชญ์ภูวเสฏฐ์",
+        "title": "รองผู้อำนวยการฝ่ายวิชาการ"
+      },
+      {
+        "name": "นางสาวสำราญจิตร์ ภูมี",
+        "title": "รองผู้อำนวยการฝ่ายบริหารทรัพยากร"
+      },
+      {
+        "name": "นางอรทัย โยธินรุ่งเรือง สุดสงวน",
+        "title": "ผู้อำนวยการวิทยาลัยเทคนิคสัตหีบ"
+      }
+    ],
+    "weeks": [
+      {
+        "end": "2026-10-16",
+        "no": 1,
+        "start": "2026-10-12"
+      },
+      {
+        "end": "2026-10-23",
+        "no": 2,
+        "start": "2026-10-19"
+      },
+      {
+        "end": "2026-10-30",
+        "no": 3,
+        "start": "2026-10-26"
+      },
+      {
+        "end": "2026-11-06",
+        "no": 4,
+        "start": "2026-11-02"
+      },
+      {
+        "end": "2026-11-13",
+        "no": 5,
+        "start": "2026-11-09"
+      },
+      {
+        "end": "2026-11-20",
+        "no": 6,
+        "start": "2026-11-16"
+      },
+      {
+        "end": "2026-11-27",
+        "no": 7,
+        "start": "2026-11-23"
+      },
+      {
+        "end": "2026-12-11",
+        "no": 8,
+        "start": "2026-12-07"
+      },
+      {
+        "end": "2026-12-18",
+        "no": 9,
+        "start": "2026-12-14"
+      },
+      {
+        "end": "2026-12-25",
+        "no": 10,
+        "start": "2026-12-21"
+      },
+      {
+        "end": "2027-01-08",
+        "no": 11,
+        "start": "2027-01-04"
+      },
+      {
+        "end": "2027-01-15",
+        "no": 12,
+        "start": "2027-01-11"
+      },
+      {
+        "end": "2027-01-22",
+        "no": 13,
+        "start": "2027-01-18"
+      },
+      {
+        "end": "2027-01-27",
+        "no": 14,
+        "start": "2027-01-25"
+      },
+      {
+        "end": "2027-02-05",
+        "no": 15,
+        "start": "2027-02-01"
+      },
+      {
+        "end": "2027-02-12",
+        "no": 16,
+        "start": "2027-02-08"
+      },
+      {
+        "end": "2027-02-19",
+        "no": 17,
+        "start": "2027-02-15"
+      },
+      {
+        "end": "2027-02-26",
+        "no": 18,
+        "start": "2027-02-22"
+      }
+    ],
+    "font": {
+      "family": "TH SarabunPSK",
+      "scale": 140,
+      "ui": false
+    },
+    "fonts": []
+  };
   function cfg() { return S.config || { weeks: [], rates: { 'ปวช': 0, 'ปวส': 0 }, perhead: {}, approvers: [] }; }
   function teachers() { return S.teachers || []; }
   function weeks() { return (cfg().weeks || []).slice().sort(function (a, b) { return a.no - b.no; }); }
@@ -140,7 +299,7 @@
     function arrived(k, fromCache) { if (!fromCache) delete pending[k]; if (!Object.keys(pending).length) { clearTimeout(timer); setStatus('ok', 'ซิงก์แล้ว'); } }
     function fail(e) { clearTimeout(timer); setStatus('bad', 'การเชื่อมต่อขัดข้อง'); console.warn(e); }
     MASTER.forEach(function (m) {
-      db.doc('master/' + m).onSnapshot(function (s) { onMaster(m, s.exists ? s.data() : null); arrived(m, s.metadata.fromCache); }, fail);
+      db.doc('master/' + m).onSnapshot(function (s) { onMaster(m, s.exists ? s.data() : null, !s.metadata.fromCache); arrived(m, s.metadata.fromCache); }, fail);
     });
     db.collection('sheets').onSnapshot(function (q) {
       var m = {}; q.docs.forEach(function (d) { m[d.id] = d.data(); }); S.sheets = m; onSheets(); arrived('sheets', q.metadata.fromCache);
@@ -190,7 +349,7 @@
   function startRemote(j) {
     if (j && j.features) Remote.features = j.features;
     if (j && j.user) { Remote.user = j.user; $('logoutBtn').title = 'ออกจากระบบ · แผนก ' + j.user; }
-    if ($('sConv')) $('sConv').hidden = false;
+    if ($('sConv')) $('sConv').hidden = false; $('hConv').hidden = false; $('keyBtn').hidden = false;
     if ($('sPdf')) $('sPdf').hidden = false; // นำเข้า PDF ผ่าน Apps Script → Claude API (ต้องตั้ง ANTHROPIC_API_KEY)
     S.mode = 'remote'; Remote.on = true; Remote.first = true; Remote.since = 0; S.sheets = {}; S.schedules = {};
     $('logoutBtn').hidden = false; setStatus('busy', 'กำลังโหลดข้อมูล…');
@@ -204,42 +363,77 @@
     setTimeout(function () { ($('loginUser').value ? $('loginPass') : $('loginUser')).focus(); }, 50);
   }
   $('loginDlg').addEventListener('cancel', function (e) { e.preventDefault(); });
-  var regMode = false;
-  function setRegMode(on) {
-    regMode = !!on;
-    $('loginTitle').textContent = on ? 'สมัครใช้งาน' : 'เข้าสู่ระบบ';
-    $('loginHint').innerHTML = on ? 'ตั้งชื่อผู้ใช้ของแผนก (ภาษาอังกฤษพิมพ์เล็ก ตัวเลข _ - ไม่เกิน 40 ตัว เช่น <b>basic-tech</b>) และรหัสผ่านอย่างน้อย 8 ตัว<br>1 แผนกสมัครได้ 1 บัญชี ใช้ร่วมกันได้หลายคน เห็นเฉพาะข้อมูลของแผนกตัวเอง · ไม่มีระบบลืมรหัสผ่าน โปรดจดไว้'
+  var loginMode = 'login'; // login | register | reset
+  function setMode(m) {
+    loginMode = m; var reg = m === 'register', rst = m === 'reset';
+    $('loginTitle').textContent = reg ? 'สมัครใช้งาน' : rst ? 'ลืมรหัสผ่าน' : 'เข้าสู่ระบบ';
+    $('loginHint').innerHTML = reg ? 'ตั้งชื่อผู้ใช้ของแผนก (ภาษาอังกฤษพิมพ์เล็ก ตัวเลข _ - ไม่เกิน 40 ตัว เช่น <b>basic-tech</b>) และรหัสผ่านอย่างน้อย 8 ตัว<br>1 แผนกสมัครได้ 1 บัญชี ใช้ร่วมกันได้หลายคน เห็นเฉพาะข้อมูลของแผนกตัวเอง · เมื่อสมัครเสร็จระบบจะให้ <b>รหัสกู้คืน</b> ไว้ใช้ตอนลืมรหัสผ่าน โปรดจดไว้'
+      : rst ? 'กรอกชื่อผู้ใช้ + <b>รหัสกู้คืน</b> ที่ได้ตอนสมัคร แล้วตั้งรหัสผ่านใหม่ (ใช้รหัสกู้คืนได้ครั้งเดียว ระบบจะออกรหัสใหม่ให้)<br>ไม่มีรหัสกู้คืน (บัญชีที่ผู้ดูแลสร้างให้) → ติดต่อผู้ดูแลระบบให้เปลี่ยนรหัสผ่านให้'
       : 'ระบบเบิกค่าสอนเกินภาระงาน<br>ใช้ชื่อผู้ใช้และรหัสผ่านของแผนก';
-    $('loginPass2Row').hidden = !on; $('loginPass2').value = '';
-    $('loginPass').setAttribute('autocomplete', on ? 'new-password' : 'current-password');
-    $('loginGo').textContent = on ? 'สมัครและเข้าใช้งาน' : 'เข้าสู่ระบบ';
-    $('loginSwitchTxt').textContent = on ? 'มีบัญชีแผนกแล้ว?' : 'แผนกยังไม่มีบัญชี?';
-    $('loginSwitch').textContent = on ? 'เข้าสู่ระบบ' : 'สมัครใช้งาน';
+    $('loginPass2Row').hidden = !(reg || rst); $('loginPass2').value = '';
+    $('loginCodeRow').hidden = !rst; $('loginCode').value = '';
+    $('loginForgotRow').hidden = m !== 'login';
+    $('loginPassLbl').textContent = rst ? 'รหัสผ่านใหม่' : 'รหัสผ่าน';
+    $('loginPass').setAttribute('autocomplete', m === 'login' ? 'current-password' : 'new-password');
+    $('loginGo').textContent = reg ? 'สมัครและเข้าใช้งาน' : rst ? 'ตั้งรหัสผ่านใหม่และเข้าใช้งาน' : 'เข้าสู่ระบบ';
+    $('loginSwitchTxt').textContent = m === 'login' ? 'แผนกยังไม่มีบัญชี?' : reg ? 'มีบัญชีแผนกแล้ว?' : 'จำรหัสผ่านได้แล้ว?';
+    $('loginSwitch').textContent = m === 'login' ? 'สมัครใช้งาน' : 'เข้าสู่ระบบ';
     $('loginErr').textContent = '';
   }
-  $('loginSwitch').addEventListener('click', function (e) { e.preventDefault(); setRegMode(!regMode); });
+  $('loginSwitch').addEventListener('click', function (e) { e.preventDefault(); setMode(loginMode === 'login' ? 'register' : 'login'); });
+  $('loginForgot').addEventListener('click', function (e) { e.preventDefault(); setMode('reset'); });
+  function showRecovery(code, why) { // แสดงรหัสกู้คืนครั้งเดียว ให้จด/คัดลอก/ดาวน์โหลด
+    var box = h('div', { style: 'font:600 22px/1.4 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.06em;text-align:center;padding:14px 8px;margin:10px 0;border:2px dashed var(--line);border-radius:10px;user-select:all', text: code });
+    var done = h('button', { class: 'btn pri', text: 'ฉันจดรหัสกู้คืนไว้แล้ว', disabled: true });
+    var chk = h('input', { type: 'checkbox' }); chk.addEventListener('change', function () { done.disabled = !chk.checked; });
+    done.addEventListener('click', function () { impClose(); });
+    impShow([h('p', { class: 'small', text: why }), box,
+      h('div', { class: 'row', style: 'justify-content:center;gap:8px' },
+        h('button', { class: 'btn', text: 'คัดลอก', onclick: function () { try { navigator.clipboard.writeText(code); toast('คัดลอกแล้ว'); } catch (e) { toast('คัดลอกไม่ได้ — จดด้วยมือ'); } } }),
+        h('button', { class: 'btn', text: 'ดาวน์โหลดเป็นไฟล์', onclick: function () { var a = document.createElement('a'), u = URL.createObjectURL(new Blob(['ระบบเบิกค่าสอนเกินภาระงาน\nแผนก: ' + (Remote.user || '') + '\nรหัสกู้คืน: ' + code + '\n(ใช้ตอนลืมรหัสผ่าน ได้ครั้งเดียว เก็บไว้ในที่ปลอดภัย)\n'], { type: 'text/plain' })); a.href = u; a.download = 'รหัสกู้คืน-' + (Remote.user || 'dept') + '.txt'; document.body.append(a); a.click(); setTimeout(function () { URL.revokeObjectURL(u); a.remove(); }, 1500); } })),
+      h('p', { class: 'small', style: 'color:#b3261e', text: 'รหัสนี้แสดงครั้งเดียว ปิดหน้านี้แล้วดูซ้ำไม่ได้ (ขอรหัสใหม่ได้ที่ปุ่ม 🔑 มุมขวาบน)' }),
+      h('label', { style: 'display:flex;gap:8px;align-items:center;margin:8px 0' }, chk, h('span', { text: 'บันทึก/จดไว้แล้ว' })),
+      h('div', { class: 'row', style: 'justify-content:flex-end' }, done)], '🔑 รหัสกู้คืนของแผนก ' + (Remote.user || ''));
+  }
+  $('keyBtn').addEventListener('click', function () {
+    var pw = h('input', { type: 'password', autocomplete: 'current-password', style: 'width:100%' }), err = h('p', { class: 'small', style: 'color:#b3261e;min-height:1.4em' });
+    var go = h('button', { class: 'btn pri', text: 'สร้างรหัสกู้คืนใหม่', onclick: function () {
+      if (!pw.value) { err.textContent = 'กรอกรหัสผ่านปัจจุบัน'; return; }
+      go.disabled = true; err.textContent = 'กำลังสร้าง…';
+      Remote.call('newrecovery', { pass: pw.value }).then(function (j) { showRecovery(j.recovery, 'รหัสกู้คืนใหม่แล้ว — รหัสเก่า (ถ้ามี) ใช้ไม่ได้อีก'); }, function (e) {
+        var c = e && e.code; err.textContent = c === 'bad_login' ? 'รหัสผ่านไม่ถูกต้อง' : c === 'locked' ? 'ใส่ผิดหลายครั้ง ล็อกชั่วคราว 15 นาที' : c === 'bad_action' ? 'ระบบหลังบ้านยังเป็นโค้ดเก่า — ต้องวาง Code.gs ใหม่และ Deploy เวอร์ชันใหม่' : 'เชื่อมต่อไม่ได้'; go.disabled = false;
+      });
+    } });
+    impShow([h('p', { class: 'small', text: 'ใช้ตอนลืมรหัสผ่าน (ที่หน้าล็อกอิน กด “ลืมรหัสผ่าน?”) รหัสเก่าจะใช้ไม่ได้อีก · ยืนยันด้วยรหัสผ่านปัจจุบันของแผนก' }), h('label', null, 'รหัสผ่านปัจจุบัน', pw), err, h('div', { class: 'row', style: 'justify-content:flex-end;gap:8px' }, impCloseBtn('ยกเลิก'), go)], '🔑 สร้างรหัสกู้คืนใหม่');
+  });
+  $('hConv').addEventListener('click', function () { $('sConv').click(); });
   $('loginForm').addEventListener('submit', function (e) {
     e.preventDefault();
-    var btn = $('loginGo'), u = $('loginUser').value.trim(), pw = $('loginPass').value;
+    var btn = $('loginGo'), u = $('loginUser').value.trim(), pw = $('loginPass').value, m = loginMode;
     if (!u || !pw) { $('loginErr').textContent = 'กรอกชื่อผู้ใช้และรหัสผ่าน'; return; }
-    if (regMode) {
+    if (m !== 'login') {
       if (!/^[a-z0-9_-]{1,40}$/.test(u.toLowerCase())) { $('loginErr').textContent = 'ชื่อผู้ใช้ใช้ได้เฉพาะ a-z 0-9 _ - (ไม่เกิน 40 ตัว)'; return; }
+      if (m === 'reset' && !$('loginCode').value.trim()) { $('loginErr').textContent = 'กรอกรหัสกู้คืน'; return; }
       if (pw.length < 8) { $('loginErr').textContent = 'รหัสผ่านต้องยาวอย่างน้อย 8 ตัว'; return; }
       if (pw !== $('loginPass2').value) { $('loginErr').textContent = 'รหัสผ่านทั้งสองช่องไม่ตรงกัน'; return; }
     }
-    btn.disabled = true; $('loginErr').textContent = regMode ? 'กำลังสมัคร…' : 'กำลังตรวจสอบ…';
-    Remote.call(regMode ? 'register' : 'login', { user: u, pass: pw }).then(function (j) {
+    btn.disabled = true; $('loginErr').textContent = m === 'register' ? 'กำลังสมัคร…' : m === 'reset' ? 'กำลังตั้งรหัสผ่านใหม่…' : 'กำลังตรวจสอบ…';
+    Remote.call(m, { user: u, pass: pw, code: m === 'reset' ? $('loginCode').value.trim() : undefined }).then(function (j) {
       Remote.save(j.token, $('loginRemember').checked); try { localStorage.setItem('otpay-user', j.user || u); } catch (e2) {}
       $('loginDlg').close ? $('loginDlg').close() : $('loginDlg').removeAttribute('open');
-      setRegMode(false); startRemote(j);
+      setMode('login'); startRemote(j);
+      if (j.recovery) showRecovery(j.recovery, m === 'register' ? 'สมัครสำเร็จ — เก็บรหัสนี้ไว้ ใช้ตอนลืมรหัสผ่านของแผนก' : 'ตั้งรหัสผ่านใหม่สำเร็จ — นี่คือรหัสกู้คืนชุดใหม่ (ชุดเก่าใช้ไม่ได้แล้ว)');
     }, function (err) {
       var c = err && err.code;
       $('loginErr').textContent = c === 'bad_login' ? 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' : c === 'locked' ? 'ใส่ผิดหลายครั้ง ระบบล็อกชั่วคราว 15 นาที'
         : c === 'name_taken' ? 'ชื่อผู้ใช้นี้มีแผนกสมัครไว้แล้ว — ใช้ชื่ออื่น หรือกด "เข้าสู่ระบบ" ถ้าเป็นแผนกของคุณ'
         : c === 'bad_name' ? 'ชื่อผู้ใช้ใช้ได้เฉพาะ a-z 0-9 _ - (ไม่เกิน 40 ตัว)'
         : c === 'weak_pass' ? 'รหัสผ่านต้องยาว 8–100 ตัว'
+        : c === 'bad_code' ? 'ชื่อผู้ใช้หรือรหัสกู้คืนไม่ถูกต้อง'
+        : c === 'no_recovery' ? 'บัญชีนี้ยังไม่มีรหัสกู้คืน — ติดต่อผู้ดูแลระบบให้เปลี่ยนรหัสผ่านให้ (ที่ Script Properties ค่า USER:' + u.toLowerCase() + ')'
         : c === 'register_off' ? 'ปิดรับสมัครใช้งานแล้ว — ติดต่อผู้ดูแลระบบ'
         : c === 'rate_limited' ? 'มีการสมัครถี่เกินไป รอสักครู่แล้วลองใหม่'
+        : c === 'bad_action' ? 'ระบบหลังบ้าน (Apps Script) ยังเป็นโค้ดเวอร์ชันเก่า — ผู้ดูแลต้องวาง Code.gs ใหม่ แล้วเลือก ทำให้ใช้งานได้ › จัดการ › แก้ไข › เวอร์ชันใหม่'
         : c === 'server' ? 'ระบบหลังบ้านยังตั้งค่าไม่ครบ (' + (err.message || '') + ')' : 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ ตรวจอินเทอร์เน็ตแล้วลองใหม่';
     }).then(function () { btn.disabled = false; });
   });
@@ -254,7 +448,7 @@
     else showLogin();
   }
 
-  if (!(window.claude && window.claude.use)) { if ($('sPdf')) $('sPdf').hidden = true; if ($('sConv')) $('sConv').hidden = true; } else if ($('sConv')) $('sConv').hidden = false; // PDF import needs Claude
+  if (!(window.claude && window.claude.use)) { if ($('sPdf')) $('sPdf').hidden = true; if ($('sConv')) $('sConv').hidden = true; } else { if ($('sConv')) $('sConv').hidden = false; $('hConv').hidden = false; } // PDF import needs Claude
   function boot() {
     if (Remote.api) { bootRemote(); return; }
     if (!window.claude || typeof window.claude.use !== 'function') { startLocal('เปิดนอกระบบ Claude — ข้อมูลจะเก็บไว้ในเบราว์เซอร์เครื่องนี้'); return; }
@@ -280,7 +474,11 @@
   }
 
   /* ---------------- incoming data ---------------- */
-  function onMaster(m, data) {
+  function onMaster(m, data, fresh) {
+    if (m === 'config' && data == null && fresh !== false && !S.readOnly && !onMaster.seeded) { // ยังไม่เคยมีข้อมูลตั้งค่า → ใส่ค่าตั้งต้นให้
+      onMaster.seeded = true; data = clone(DEFAULT_CONFIG);
+      setTimeout(function () { Store.write('master/config', clone(DEFAULT_CONFIG)).catch(function () {}); }, 0);
+    }
     var v = data == null ? null : (m === 'config' ? data : (data.items || []));
     S[m] = v; S.loaded[m] = true;
     if (draft && !draft.dirty[m]) draft[m] = clone(v);
@@ -603,7 +801,7 @@
   ].join('\n');
   function hm(x) { var m = String(x || '').trim().replace(':', '.').match(/^(\d{1,2})\.?(\d{2})?$/); return m ? ('0' + m[1]).slice(-2) + '.' + (m[2] || '00') : String(x || '').trim(); }
   function impDialog() { return $('impDlg'); }
-  function impShow(nodes) { var b = $('impBody'); b.textContent = ''; [].concat(nodes).forEach(function (n) { if (n) b.append(n); }); var d = impDialog(); if (!d.open) { if (d.showModal) d.showModal(); else d.setAttribute('open', ''); } }
+  function impShow(nodes, title) { $('impTitle').textContent = title || 'นำเข้าตารางสอนจาก PDF'; var b = $('impBody'); b.textContent = ''; [].concat(nodes).forEach(function (n) { if (n) b.append(n); }); var d = impDialog(); if (!d.open) { if (d.showModal) d.showModal(); else d.setAttribute('open', ''); } }
   function impClose() { var d = impDialog(); if (d.close) d.close(); else d.removeAttribute('open'); }
   function impCloseBtn(t) { return h('button', { class: 'btn', text: t || 'ปิด', onclick: impClose }); }
   $('sPdf').addEventListener('click', function () { if (!slotCur || S.readOnly) return; $('sPdfFile').value = ''; $('sPdfFile').click(); });
