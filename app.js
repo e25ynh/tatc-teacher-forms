@@ -685,6 +685,26 @@
     });
   }
 
+  function weekReq(tid, wno, rows) { // ชม.บังคับ + ระดับที่ติ๊กไว้ ของสัปดาห์นั้น (เหมือนที่ใช้ในแผง ช่องติ๊กระดับชั้น)
+    var conf = cfg(), I = idx(), W = weeks().filter(function (x) { return x.no === wno; })[0]; if (!W) return null;
+    var d = S.sheets[sheetId(tid, wno) + 'h'], rq = S.sheets[tid + '_req'], wh = {}; if (d && d.hdr) wh[wno] = d.hdr;
+    var ctx = { cfg: conf, teacher: teacherById(tid), idx: I, weeks: [W], sheets: {}, whdr: wh, req: rq && rq.req };
+    var Wv = { week: W, rows: rows, t: C.sumRows(rows, conf, I) };
+    return { RQ: C.effReq(ctx, Wv), WK: C.effWk(ctx, Wv), t: Wv.t };
+  }
+  function inOutChip(t, rq) { // ใน/นอก ของสัปดาห์ แยกระดับ  เช่น  ปวช. ใน 12/12 · นอก 10
+    var parts = [];
+    [['ปวช', 'pvc'], ['ปวส', 'pvs']].forEach(function (p) {
+      var L = t.lv[p[0]], need = rq && rq.RQ[p[1]], on = rq && rq.WK[p[1]] && String(need).trim() !== '';
+      if (!(L.hin + L.hout > 0) && !on) return;
+      var short = on && L.hin < Number(need) - 1e-9;
+      parts.push(h('span', { style: short ? 'color:#b3261e' : '' }, p[0] + '. ใน ', h('b', { text: C.fmt(L.hin) + (on ? '/' + C.fmt(Number(need)) : '') }), (short ? ' ⚠' : '') + ' · นอก ', h('b', { text: C.fmt(L.hout) })));
+    });
+    if (!parts.length) return null;
+    var out = [h('span', { class: 'chip', title: 'ชั่วโมงใน (ชม.บังคับ ไม่ได้เบิก) / นอก (เบิกได้) ของสัปดาห์นี้ · ตัวเลขหลังเครื่องหมาย / คือ ชม.บังคับ ⚠ = ชม.ในยังไม่ถึงบังคับ' })];
+    parts.forEach(function (x, i) { if (i) out[0].append(' | '); out[0].append(x); });
+    return out[0];
+  }
   function renderChips() {
     var box = $('eChips'); box.textContent = '';
     renderEntryHdrSoon();
@@ -695,8 +715,10 @@
     if (rd) C.weeksIn(weeks(), rd.from, rd.to).forEach(function (w) { monthMoney += C.sumRows(w.no === cur.wno ? cur.rows : rowsOf(cur.tid, w.no), conf, I).money; });
     box.append(
       h('span', { class: 'chip' }, 'เบิก ปวช. ', h('b', { text: C.fmt(t.lv['ปวช'].paid) }), ' ชม. · ปวส. ', h('b', { text: C.fmt(t.lv['ปวส'].paid) }), ' ชม.'),
+      inOutChip(t, weekReq(cur.tid, cur.wno, cur.rows)) || '',
+      cur.rows.length ? h('button', { class: 'btn sm', text: '⚖ ให้ระบบจัดใน/นอก', title: 'ทางเลือก: ให้ระบบเลือกชม.ใน/นอกให้อัตโนมัติ (ดูตัวอย่างก่อนบันทึก) — หรือจะกรอกเองก็ได้', disabled: S.readOnly, onclick: function () { $('eAuto').click(); } }) : '',
       h('span', { class: 'chip' }, 'สัปดาห์นี้ ', h('b', { text: C.fmt(t.money) }), ' ฿'),
-      rd ? h('span', { class: 'chip' }, rd.month + ' รวม ', h('b', { text: C.fmt(monthMoney) }), ' ฿') : null
+      rd ? h('span', { class: 'chip' }, rd.month + ' รวม ', h('b', { text: C.fmt(monthMoney) }), ' ฿') : ''
     );
   }
 
