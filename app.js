@@ -45,9 +45,9 @@
   function savePref() { try { localStorage.setItem('otpay-ui', JSON.stringify(uiPref)); } catch (e) {} }
 
   function toast(msg) { var t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(function () { t.hidden = true; }, 2600); }
-  function ask(text, yesLabel) {
+  function ask(text, yesLabel, noLabel) {
     return new Promise(function (res) {
-      $('modalText').textContent = text; $('modalYes').textContent = yesLabel || 'ตกลง'; $('modal').hidden = false;
+      $('modalText').textContent = text; $('modalYes').textContent = yesLabel || 'ตกลง'; $('modalNo').textContent = noLabel || 'ยกเลิก'; $('modal').hidden = false;
       function done(v) { $('modal').hidden = true; $('modalYes').onclick = $('modalNo').onclick = null; res(v); }
       $('modalYes').onclick = function () { done(true); }; $('modalNo').onclick = function () { done(false); };
     });
@@ -609,6 +609,20 @@
 
   function rowGrid(cells, extraClass) { return h('div', { class: 'rr ' + (extraClass || '') }, cells); }
   function cell(label, input, cls) { return h('div', { class: cls || '' }, h('div', { class: 'lbl', text: label }), input); }
+  /* ชม.ใน + ชม.นอก = ชม.ของคาบ (ล็อก): แก้ช่องหนึ่ง อีกช่องคำนวณให้อัตโนมัติ */
+  function timeHours(s) { // "09.00-12.00" → 3 (ปัดเป็น 0.5 ชม.) ไม่ใช่รูปแบบเวลา → 0
+    var m = /(\d{1,2})[.:](\d{2})\s*[-\u2013]\s*(\d{1,2})[.:](\d{2})/.exec(String(s || '')); if (!m) return 0;
+    var d = (Number(m[3]) * 60 + Number(m[4])) - (Number(m[1]) * 60 + Number(m[2])); return d > 0 ? Math.round(d / 30) / 2 : 0;
+  }
+  function lockHrs(r, field, v) { // คืน null ถ้าไม่รู้ชม.ของคาบ (ไม่ล็อก) · ไม่ก็ตั้ง hin/hout ให้รวมเท่าชม.ของคาบ
+    var T = Number(r.hrs) > 0 ? Number(r.hrs) : timeHours(r.time), cs = (Number(r.hin) || 0) + (Number(r.hout) || 0);
+    if (!(Number(r.hrs) > 0) && cs > T) T = cs; // ข้อมูลเดิมที่ชม.รวมเกินช่วงเวลา: ใช้ยอดรวมเดิมเป็นเพดาน
+    if (!(T > 0)) return null;
+    var val = v === '' ? 0 : Math.min(Math.max(Number(v) || 0, 0), T), other = Math.round((T - val) * 100) / 100;
+    r.hrs = T;
+    if (field === 'hin') { r.hin = v === '' ? '' : val; r.hout = other || ''; } else { r.hout = v === '' ? '' : val; r.hin = other || ''; }
+    return { T: T, clamped: v !== '' && Number(v) > T };
+  }
   function numInput(v, on) { return h('input', { type: 'number', inputmode: 'decimal', min: '0', step: '0.5', value: v == null ? '' : v, oninput: function (e) { on(e.target.value === '' ? '' : Number(e.target.value)); } }); }
 
   function renderRows() {
@@ -658,11 +672,25 @@
         var c = C.calcRow(r, conf, I);
         calcEl.textContent = '';
         calcEl.append(h('b', { text: c.money ? C.fmt(c.money) + ' ฿' : (r.note ? 'งดสอน' : '–') }), r.note ? (r.sub ? (subKindOf(r) === 'assign' ? 'มอบหมายให้: ' : 'สอนแทน: ') + tShort(r.sub) : '') : (r.subFrom ? (r.subKind === 'assign' ? 'ดูแลแทน ' : 'สอนแทน ') + r.subFrom : (c.level ? c.level + (c.hout ? ' · ' + c.mode : '') : '')));
+        if (!r.note && (c.hout || c.hin)) calcEl.append(h('div', { class: 'tags' },
+          c.hout ? h('span', { class: 'tg out', title: 'ชั่วโมงนอกเวลา — เบิกเงินได้', text: 'เบิกคาบนอก ' + C.fmt(c.hout) + ' ชม.' }) : '',
+          c.hin ? h('span', { class: 'tg in', title: 'ชั่วโมงในเวลา (ชม.บังคับ) — ไม่ได้เบิก', text: 'ชม.ใน ' + C.fmt(c.hin) + ' (ไม่เบิก)' }) : ''));
         noteEl.hidden = !r.note; rowEl.classList.toggle('off', !!r.note); if (modeSel) { modeSel.hidden = !r.sub; splitEl.hidden = !r.sub || subMode(r) !== 'split'; }
         warnEl.textContent = c.warn.join(' · '); warnEl.hidden = !c.warn.length;
         rowEl.classList.toggle('bad', !!c.warn.length);
       }
       function upd(k) { return function (v) { r[k] = v; cur.dirty = true; refresh(); renderChips(); saveSheet(); }; }
+      var inEl, outEl;
+      function lockUpd(k) { // แก้ ใน → นอก = ชม.ของคาบ − ใน (และกลับกัน)
+        return function (v) {
+          var res = r.subFrom ? null : lockHrs(r, k, v);
+          if (!res) { upd(k)(v); return; }
+          var otherEl = k === 'hin' ? outEl : inEl, o = k === 'hin' ? 'hout' : 'hin';
+          otherEl.value = r[o] === '' ? '' : r[o];
+          if (res.clamped) { (k === 'hin' ? inEl : outEl).value = r[k]; toast('คาบนี้มี ' + C.fmt(res.T) + ' ชม. — ใส่เกินไม่ได้'); }
+          cur.dirty = true; refresh(); renderChips(); saveSheet();
+        };
+      }
       var dayOpts = [['', '—']].concat(days.map(function (d) { return [d, C.DOW_S[C.dow(d)] + ' ' + C.thShort(d)]; }));
       var gIn = h('input', { list: 'dlGroups', value: r.group || '', placeholder: 'เช่น ชก.1/4', oninput: function (e) { upd('group')(e.target.value); } });
       gIn.addEventListener('change', function () { var g = I.group(gIn.value); if (g && g.name !== gIn.value) { gIn.value = g.name; upd('group')(g.name); } });
@@ -671,9 +699,9 @@
         cell('ประเภท', sel([['', '—'], ['ท', 'ท'], ['ป', 'ป']], r.type || '', upd('type'))),
         cell('รหัสวิชา', sel(subjectOptions(t), r.subject || '', upd('subject')), 'wide'),
         cell('กลุ่มผู้เรียน', gIn, 'wide'),
-        cell('เวลาที่สอน', h('input', { value: r.time || '', placeholder: '16.00-18.00', oninput: function (e) { upd('time')(e.target.value); } })),
-        cell('ชม.ใน', numInput(r.hin, upd('hin'))),
-        cell('ชม.นอก', numInput(r.hout, upd('hout'))),
+        cell('เวลาที่สอน', h('input', { value: r.time || '', placeholder: '16.00-18.00', oninput: function (e) { var th = timeHours(e.target.value); if (th > 0 && !r.subFrom) r.hrs = th; upd('time')(e.target.value); } })),
+        cell('ชม.ใน', inEl = numInput(r.hin, lockUpd('hin'))),
+        cell('ชม.นอก', outEl = numInput(r.hout, lockUpd('hout'))),
         cell('หมายเหตุ', sel(C.NOTES.map(function (n) { return [n, n || '—']; }), r.note || '', function (v) { var old = r.sub || ''; if (!v) r.sub = ''; upd('note')(v); if (old && !v) syncSub(r, old); })),
         calcEl,
         h('button', { class: 'btn ghost sm del', title: 'ลบแถว', 'aria-label': 'ลบแถว', text: '✕', onclick: function () { if (r.sub) { var o = r.sub; r.note = ''; syncSub(r, o); } cur.rows.splice(i, 1); cur.dirty = true; saveSheet(); renderRows(); renderChips(); } }),
@@ -714,7 +742,7 @@
     var monthMoney = 0;
     if (rd) C.weeksIn(weeks(), rd.from, rd.to).forEach(function (w) { monthMoney += C.sumRows(w.no === cur.wno ? cur.rows : rowsOf(cur.tid, w.no), conf, I).money; });
     box.append(
-      h('span', { class: 'chip' }, 'เบิก ปวช. ', h('b', { text: C.fmt(t.lv['ปวช'].paid) }), ' ชม. · ปวส. ', h('b', { text: C.fmt(t.lv['ปวส'].paid) }), ' ชม.'),
+      h('span', { class: 'chip', title: 'ชั่วโมงนอกเวลาที่เบิกเงินได้' }, 'เบิกคาบนอก ปวช. ', h('b', { text: C.fmt(t.lv['ปวช'].paid) }), ' ชม. · ปวส. ', h('b', { text: C.fmt(t.lv['ปวส'].paid) }), ' ชม.'),
       inOutChip(t, weekReq(cur.tid, cur.wno, cur.rows)) || '',
       cur.rows.length ? h('button', { class: 'btn sm', text: '⚖ ให้ระบบจัดใน/นอก', title: 'ทางเลือก: ให้ระบบเลือกชม.ใน/นอกให้อัตโนมัติ (ดูตัวอย่างก่อนบันทึก) — หรือจะกรอกเองก็ได้', disabled: S.readOnly, onclick: function () { $('eAuto').click(); } }) : '',
       h('span', { class: 'chip' }, 'สัปดาห์นี้ ', h('b', { text: C.fmt(t.money) }), ' ฿'),
@@ -1099,7 +1127,8 @@
     return slots.slice().sort(function (a, b) { return ((a.dow || 7) - (b.dow || 7)) || String(a.time).localeCompare(String(b.time)); }).map(function (s) {
       var d = days.filter(function (x) { return C.dow(x) === Number(s.dow); })[0] || '';
       var r = { id: uid(), date: d, type: s.type || '', subject: s.subject || '', group: s.group || '', time: s.time || '', note: '' };
-      if (s.hin != null && s.hin !== '') r.hin = s.hin; if (s.hout != null && s.hout !== '') r.hout = s.hout;
+      var T = (Number(s.hin) || 0) + (Number(s.hout) || 0); if (!(T > 0)) T = timeHours(s.time);
+      if (T > 0) { r.hin = T; r.hrs = T; } // เริ่มต้นเป็น ชม.ใน ทั้งหมด — ครูเลือกเองหรือให้ระบบจัดนอกเวลาทีหลัง
       return r;
     }).filter(function (r) { return r.date; });
   }
@@ -1120,7 +1149,7 @@
       if (!ok) return;
       var i = 0;
       (function step() {
-        if (i >= jobs.length) { setStatus(S.mode === 'db' ? 'ok' : 'busy', 'บันทึกแล้ว'); toast('ใส่ตารางให้แล้ว ' + jobs.length + ' สัปดาห์ — แก้แถวที่ลาหรือไปราชการได้เลย'); return; }
+        if (i >= jobs.length) { setStatus(S.mode === 'db' ? 'ok' : 'busy', 'บันทึกแล้ว'); toast('ใส่ตารางให้แล้ว ' + jobs.length + ' สัปดาห์ (ชม.ทั้งหมดเป็นชม.ใน) — จัดใน/นอกได้ในแต่ละสัปดาห์'); return; }
         var j = jobs[i++]; setStatus('busy', 'กำลังใส่ตาราง ' + i + '/' + jobs.length);
         if (cur.tid === j.tid && cur.wno === j.w.no) { cur.rows = keepSubs(cur.rows, j.rows); cur.dirty = true; saveSheet(); renderRows(); renderChips(); step(); return; }
         Store.write('sheets/' + sheetId(j.tid, j.w.no), { teacherId: j.tid, week: j.w.no, rows: keepSubs(rowsOf(j.tid, j.w.no), j.rows), updatedAt: new Date().toISOString() }).then(step, writeErr);
@@ -1135,7 +1164,8 @@
     var w = weeks().filter(function (x) { return x.no === cur.wno; })[0]; if (!w) return;
     var rows = rowsFromSlots(slots, w);
     var own = ownRows(cur.rows).length, go = own ? ask('สัปดาห์นี้มีคาบอยู่แล้ว ' + own + ' แถว จะแทนที่ด้วยตารางสอนประจำ (' + rows.length + ' คาบ) หรือไม่?', 'แทนที่') : Promise.resolve(true);
-    go.then(function (ok) { if (!ok) return; dropMirrors(cur.rows); cur.rows = keepSubs(cur.rows, rows); cur.dirty = true; saveSheet(); renderRows(); renderChips(); toast('ใส่ ' + rows.length + ' คาบจากตารางสอนประจำแล้ว — แก้แถวที่ลาหรือไปราชการได้เลย'); });
+    go.then(function (ok) { if (!ok) return; dropMirrors(cur.rows); cur.rows = keepSubs(cur.rows, rows); cur.dirty = true; saveSheet(); renderRows(); renderChips(); toast('ใส่ ' + rows.length + ' คาบจากตารางสอนประจำแล้ว');
+      ask('ใส่ ' + rows.length + ' คาบจากตารางสอนประจำแล้ว โดยนับชั่วโมงทั้งหมดเป็น "ชม.ใน" ก่อน\n\nจะเบิกคาบไหนเป็นนอกเวลา เลือกได้ 2 แบบ:\n• ⚖ ให้ระบบจัด — เลือกคาบที่คุ้มที่สุดตามชม.บังคับ (ดูตัวอย่างก่อนบันทึก)\n• จัดเอง — กรอกช่อง ชม.ใน/ชม.นอก เอง (ใส่ช่องหนึ่ง อีกช่องคำนวณให้ รวมเท่าชม.ของคาบ)', '⚖ ให้ระบบจัด', 'จัดเอง').then(function (auto) { if (auto) $('eAuto').click(); }); });
   });
   $('eCopyPrev').addEventListener('click', function () {
     if (!cur) return;
