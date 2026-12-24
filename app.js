@@ -57,6 +57,165 @@
   /* ---------------- state ---------------- */
   var S = { config: null, teachers: null, subjects: null, groups: null, sheets: {}, schedules: {}, loaded: {}, readOnly: false, mode: '' };
   var MASTER = ['config', 'teachers', 'subjects', 'groups'];
+  /* ค่าตั้งต้น: ใส่ให้อัตโนมัติเมื่อแผนก/เครื่องนั้นยังไม่มีข้อมูลตั้งค่าเลย (สัปดาห์/ปฏิทิน ผู้ลงนาม อัตรา & สถานศึกษา ฟอนต์เอกสาร)
+     ไม่รวม ครูผู้สอน / รายวิชา / กลุ่มผู้เรียน และไม่ใส่ที่อยู่ — แก้ได้ที่แท็บ ข้อมูลหลัก */
+  var DEFAULT_CONFIG = {
+    "college": "วิทยาลัยเทคนิคสัตหีบ",
+    "province": "จังหวัดชลบุรี",
+    "dept": "",
+    "address": "",
+    "term": "2/2569",
+    "rates": {
+      "ปวช": 200,
+      "ปวส": 270
+    },
+    "perhead": {
+      "ทฤษฎีปวช": {
+        "min": 0,
+        "rate": 5
+      },
+      "ทฤษฎีปวส": {
+        "min": 0,
+        "rate": 7
+      },
+      "ปฏิบัติปวช": {
+        "min": 0,
+        "rate": 10
+      },
+      "ปฏิบัติปวส": {
+        "min": 0,
+        "rate": 14
+      }
+    },
+    "approvers": [
+      {
+        "name": "",
+        "title": "หัวหน้าแผนกวิชา"
+      },
+      {
+        "name": "นางสาวศิริมา ทานน",
+        "title": "หัวหน้างานพัฒนาหลักสูตรและการจัดการเรียนรู้"
+      },
+      {
+        "name": "นางสาวประกายวรรณ ธรรมสังวาลย์",
+        "title": "หัวหน้างานบริหารและพัฒนาทรัพยากรบุคคล"
+      },
+      {
+        "name": "นางปริญญารัตน์ แก้วยศ",
+        "title": "หัวหน้างานการเงิน"
+      },
+      {
+        "name": "นายบดีรัฏฐ์ ฐิติวิชญ์ภูวเสฏฐ์",
+        "title": "รองผู้อำนวยการฝ่ายวิชาการ"
+      },
+      {
+        "name": "นางสาวสำราญจิตร์ ภูมี",
+        "title": "รองผู้อำนวยการฝ่ายบริหารทรัพยากร"
+      },
+      {
+        "name": "นางอรทัย โยธินรุ่งเรือง สุดสงวน",
+        "title": "ผู้อำนวยการวิทยาลัยเทคนิคสัตหีบ"
+      }
+    ],
+    "weeks": [
+      {
+        "end": "2026-10-16",
+        "no": 1,
+        "start": "2026-10-12"
+      },
+      {
+        "end": "2026-10-23",
+        "no": 2,
+        "start": "2026-10-19"
+      },
+      {
+        "end": "2026-10-30",
+        "no": 3,
+        "start": "2026-10-26"
+      },
+      {
+        "end": "2026-11-06",
+        "no": 4,
+        "start": "2026-11-02"
+      },
+      {
+        "end": "2026-11-13",
+        "no": 5,
+        "start": "2026-11-09"
+      },
+      {
+        "end": "2026-11-20",
+        "no": 6,
+        "start": "2026-11-16"
+      },
+      {
+        "end": "2026-11-27",
+        "no": 7,
+        "start": "2026-11-23"
+      },
+      {
+        "end": "2026-12-11",
+        "no": 8,
+        "start": "2026-12-07"
+      },
+      {
+        "end": "2026-12-18",
+        "no": 9,
+        "start": "2026-12-14"
+      },
+      {
+        "end": "2026-12-25",
+        "no": 10,
+        "start": "2026-12-21"
+      },
+      {
+        "end": "2027-01-08",
+        "no": 11,
+        "start": "2027-01-04"
+      },
+      {
+        "end": "2027-01-15",
+        "no": 12,
+        "start": "2027-01-11"
+      },
+      {
+        "end": "2027-01-22",
+        "no": 13,
+        "start": "2027-01-18"
+      },
+      {
+        "end": "2027-01-27",
+        "no": 14,
+        "start": "2027-01-25"
+      },
+      {
+        "end": "2027-02-05",
+        "no": 15,
+        "start": "2027-02-01"
+      },
+      {
+        "end": "2027-02-12",
+        "no": 16,
+        "start": "2027-02-08"
+      },
+      {
+        "end": "2027-02-19",
+        "no": 17,
+        "start": "2027-02-15"
+      },
+      {
+        "end": "2027-02-26",
+        "no": 18,
+        "start": "2027-02-22"
+      }
+    ],
+    "font": {
+      "family": "TH SarabunPSK",
+      "scale": 140,
+      "ui": false
+    },
+    "fonts": []
+  };
   function cfg() { return S.config || { weeks: [], rates: { 'ปวช': 0, 'ปวส': 0 }, perhead: {}, approvers: [] }; }
   function teachers() { return S.teachers || []; }
   function weeks() { return (cfg().weeks || []).slice().sort(function (a, b) { return a.no - b.no; }); }
@@ -140,7 +299,7 @@
     function arrived(k, fromCache) { if (!fromCache) delete pending[k]; if (!Object.keys(pending).length) { clearTimeout(timer); setStatus('ok', 'ซิงก์แล้ว'); } }
     function fail(e) { clearTimeout(timer); setStatus('bad', 'การเชื่อมต่อขัดข้อง'); console.warn(e); }
     MASTER.forEach(function (m) {
-      db.doc('master/' + m).onSnapshot(function (s) { onMaster(m, s.exists ? s.data() : null); arrived(m, s.metadata.fromCache); }, fail);
+      db.doc('master/' + m).onSnapshot(function (s) { onMaster(m, s.exists ? s.data() : null, !s.metadata.fromCache); arrived(m, s.metadata.fromCache); }, fail);
     });
     db.collection('sheets').onSnapshot(function (q) {
       var m = {}; q.docs.forEach(function (d) { m[d.id] = d.data(); }); S.sheets = m; onSheets(); arrived('sheets', q.metadata.fromCache);
@@ -190,7 +349,7 @@
   function startRemote(j) {
     if (j && j.features) Remote.features = j.features;
     if (j && j.user) { Remote.user = j.user; $('logoutBtn').title = 'ออกจากระบบ · แผนก ' + j.user; }
-    if ($('sConv')) $('sConv').hidden = false; $('hConv').hidden = false; $('keyBtn').hidden = false;
+    $('keyBtn').hidden = false;
     if ($('sPdf')) $('sPdf').hidden = false; // นำเข้า PDF ผ่าน Apps Script → Claude API (ต้องตั้ง ANTHROPIC_API_KEY)
     S.mode = 'remote'; Remote.on = true; Remote.first = true; Remote.since = 0; S.sheets = {}; S.schedules = {};
     $('logoutBtn').hidden = false; setStatus('busy', 'กำลังโหลดข้อมูล…');
@@ -247,7 +406,6 @@
     } });
     impShow([h('p', { class: 'small', text: 'ใช้ตอนลืมรหัสผ่าน (ที่หน้าล็อกอิน กด “ลืมรหัสผ่าน?”) รหัสเก่าจะใช้ไม่ได้อีก · ยืนยันด้วยรหัสผ่านปัจจุบันของแผนก' }), h('label', null, 'รหัสผ่านปัจจุบัน', pw), err, h('div', { class: 'row', style: 'justify-content:flex-end;gap:8px' }, impCloseBtn('ยกเลิก'), go)], '🔑 สร้างรหัสกู้คืนใหม่');
   });
-  $('hConv').addEventListener('click', function () { $('sConv').click(); });
   $('loginForm').addEventListener('submit', function (e) {
     e.preventDefault();
     var btn = $('loginGo'), u = $('loginUser').value.trim(), pw = $('loginPass').value, m = loginMode;
@@ -289,7 +447,7 @@
     else showLogin();
   }
 
-  if (!(window.claude && window.claude.use)) { if ($('sPdf')) $('sPdf').hidden = true; if ($('sConv')) $('sConv').hidden = true; } else { if ($('sConv')) $('sConv').hidden = false; $('hConv').hidden = false; } // PDF import needs Claude
+  if (!(window.claude && window.claude.use)) { if ($('sPdf')) $('sPdf').hidden = true; } // ปุ่ม PDF→JSON ถูกนำออกแล้ว (โค้ดแปลงยังอยู่แต่ไม่มีปุ่มเรียก)
   function boot() {
     if (Remote.api) { bootRemote(); return; }
     if (!window.claude || typeof window.claude.use !== 'function') { startLocal('เปิดนอกระบบ Claude — ข้อมูลจะเก็บไว้ในเบราว์เซอร์เครื่องนี้'); return; }
@@ -315,7 +473,11 @@
   }
 
   /* ---------------- incoming data ---------------- */
-  function onMaster(m, data) {
+  function onMaster(m, data, fresh) {
+    if (m === 'config' && data == null && fresh !== false && !S.readOnly && !onMaster.seeded) { // ยังไม่เคยมีข้อมูลตั้งค่า → ใส่ค่าตั้งต้นให้
+      onMaster.seeded = true; data = clone(DEFAULT_CONFIG);
+      setTimeout(function () { Store.write('master/config', clone(DEFAULT_CONFIG)).catch(function () {}); }, 0);
+    }
     var v = data == null ? null : (m === 'config' ? data : (data.items || []));
     S[m] = v; S.loaded[m] = true;
     if (draft && !draft.dirty[m]) draft[m] = clone(v);
