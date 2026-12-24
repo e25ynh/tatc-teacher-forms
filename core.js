@@ -115,16 +115,17 @@
      เลือกคาบที่ "เงินต่อชั่วโมงน้อยที่สุด" เป็น ใน ก่อน เพื่อให้ได้เงินรวมมากที่สุด · แบ่งชั่วโมงในคาบเดียวได้
      ไม่แตะ: แถวที่มีหมายเหตุลา/ไปราชการ (ไม่นับเป็นชม.บังคับ) และแถวสอนแทน/ดูแลแทน (ใช้ตามที่ตั้งไว้ในแถวหมายเหตุ ชม.ใน ของแถวเหล่านี้นับรวมในโควตา)
      req = {pvc, pvs} (ข้อความ/ตัวเลข), wk = {pvc, pvs} (ระดับที่ติ๊กไว้) → คืน {rows, levels, changes, untouched} (ไม่แก้ rows เดิม) */
-  function pickExact(grp, R) { // เลือกคาบทั้งคาบที่รวมได้พอดี R ชม. (เฉพาะชั่วโมงจำนวนเต็ม) ไม่ได้คืน null
+  function pickExact(grp, R) { // เลือกคาบทั้งคาบที่รวมได้พอดี R ชม. (เฉพาะชั่วโมงจำนวนเต็ม) โดยให้ได้คาบที่ "มาก่อน" (grp เรียงตามวัน/เวลาแล้ว) เป็นชม.ใน
     if (!(R >= 0) || R !== Math.floor(R)) return null;
-    for (var k = 0; k < grp.length; k++) if (grp[k].h !== Math.floor(grp[k].h)) return null;
-    var best = { 0: [] };
-    grp.forEach(function (g, i) {
-      Object.keys(best).map(Number).sort(function (a, b) { return b - a; }).forEach(function (s) {
-        var n = s + g.h; if (n <= R && !(n in best)) best[n] = best[s].concat(i);
-      });
-    });
-    return best[R] || null;
+    var n = grp.length, k;
+    for (k = 0; k < n; k++) if (grp[k].h !== Math.floor(grp[k].h)) return null;
+    var ok = []; // ok[i][s] = จากคาบที่ i เป็นต้นไป รวมได้พอดี s หรือไม่
+    ok[n] = {}; ok[n][0] = true;
+    for (k = n - 1; k >= 0; k--) { ok[k] = {}; Object.keys(ok[k + 1]).forEach(function (s) { s = Number(s); ok[k][s] = true; if (s + grp[k].h <= R) ok[k][s + grp[k].h] = true; }); }
+    if (!ok[0][R]) return null;
+    var pick = [], left = R;
+    for (k = 0; k < n && left > 0; k++) if (left - grp[k].h >= 0 && ok[k + 1][left - grp[k].h]) { pick.push(k); left -= grp[k].h; }
+    return left === 0 ? pick : null;
   }
   function autoInOut(rows, cfg, idx, req, wk) {
     var out = JSON.parse(JSON.stringify(rows || [])), levels = {}, changes = [], untouched = { leave: 0, sub: 0, nolevel: 0 };
@@ -138,7 +139,7 @@
         if (r.subFrom) { fixedIn += num(r.hin); return; }
         var h = num(r.hin) + num(r.hout); if (h <= 0) return;
         total += h;
-        cand.push({ row: r, h: h, hin0: num(r.hin), v: calcRow(Object.assign({}, r, { hin: 0, hout: 1, note: '' }), cfg, idx).money, inH: 0 });
+        cand.push({ row: r, h: h, hin0: num(r.hin), ord: String(r.date || '9999-99-99') + ' ' + String(r.time || ''), v: calcRow(Object.assign({}, r, { hin: 0, hout: 1, note: '' }), cfg, idx).money, inH: 0 });
       });
       var q = req && req[key], info = levels[L] = { quota: null, fixedIn: fixedIn, total: total, inH: 0, outH: 0, short: 0, skip: '' };
       if (!cand.length) { info.skip = 'ไม่มีคาบ'; return; }
@@ -149,12 +150,12 @@
       cand.sort(function (a, b) { return a.v - b.v; });
       while (i < cand.length && R > 0) {
         var j = i; while (j < cand.length && Math.abs(cand[j].v - cand[i].v) < 1e-9) j++;
-        var grp = cand.slice(i, j).sort(function (a, b) { return b.hin0 - a.hin0; }), T = grp.reduce(function (a, g) { return a + g.h; }, 0);
+        var grp = cand.slice(i, j).sort(function (a, b) { return a.ord < b.ord ? -1 : a.ord > b.ord ? 1 : 0; }), T = grp.reduce(function (a, g) { return a + g.h; }, 0);
         if (T <= R) { grp.forEach(function (g) { g.inH = g.h; }); R -= T; }
         else {
           var pick = pickExact(grp, R);
           if (pick) pick.forEach(function (k) { grp[k].inH = grp[k].h; });
-          else { var left = R; grp.slice().sort(function (a, b) { return (b.hin0 - a.hin0) || (b.h - a.h); }).forEach(function (g) { var t = Math.min(g.h, left); g.inH = t; left -= t; }); }
+          else { var left = R; grp.forEach(function (g) { var t = Math.min(g.h, left); g.inH = t; left -= t; }); }
           R = 0;
         }
         i = j;
