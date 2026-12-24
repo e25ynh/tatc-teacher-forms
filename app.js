@@ -744,7 +744,6 @@
     box.append(
       h('span', { class: 'chip', title: 'ชั่วโมงนอกเวลาที่เบิกเงินได้' }, 'เบิกคาบนอก ปวช. ', h('b', { text: C.fmt(t.lv['ปวช'].paid) }), ' ชม. · ปวส. ', h('b', { text: C.fmt(t.lv['ปวส'].paid) }), ' ชม.'),
       inOutChip(t, weekReq(cur.tid, cur.wno, cur.rows)) || '',
-      cur.rows.length ? h('button', { class: 'btn sm', text: '⚖ ให้ระบบจัดใน/นอก', title: 'ทางเลือก: ให้ระบบเลือกชม.ใน/นอกให้อัตโนมัติ (ดูตัวอย่างก่อนบันทึก) — หรือจะกรอกเองก็ได้', disabled: S.readOnly, onclick: function () { $('eAuto').click(); } }) : '',
       h('span', { class: 'chip' }, 'สัปดาห์นี้ ', h('b', { text: C.fmt(t.money) }), ' ฿'),
       rd ? h('span', { class: 'chip' }, rd.month + ' รวม ', h('b', { text: C.fmt(monthMoney) }), ' ฿') : ''
     );
