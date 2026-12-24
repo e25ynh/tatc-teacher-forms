@@ -109,6 +109,69 @@
     r.money = r.mode === 'เต็ม' ? r.paid * r.rate : r.paid * r.rate * num(r.students);
     return r;
   }
+
+  /* ---------- จัดชั่วโมง ใน/นอก อัตโนมัติ ----------
+     ชม.บังคับ (ใน) แยกตามระดับ: ปวช. ใช้คาบ ปวช. / ปวส. ใช้คาบ ปวส. ให้ครบตามโควตา แล้วที่เหลือเป็น นอก (เบิกได้)
+     เลือกคาบที่ "เงินต่อชั่วโมงน้อยที่สุด" เป็น ใน ก่อน เพื่อให้ได้เงินรวมมากที่สุด · แบ่งชั่วโมงในคาบเดียวได้
+     ไม่แตะ: แถวที่มีหมายเหตุลา/ไปราชการ (ไม่นับเป็นชม.บังคับ) และแถวสอนแทน/ดูแลแทน (ใช้ตามที่ตั้งไว้ในแถวหมายเหตุ ชม.ใน ของแถวเหล่านี้นับรวมในโควตา)
+     req = {pvc, pvs} (ข้อความ/ตัวเลข), wk = {pvc, pvs} (ระดับที่ติ๊กไว้) → คืน {rows, levels, changes, untouched} (ไม่แก้ rows เดิม) */
+  function pickExact(grp, R) { // เลือกคาบทั้งคาบที่รวมได้พอดี R ชม. (เฉพาะชั่วโมงจำนวนเต็ม) ไม่ได้คืน null
+    if (!(R >= 0) || R !== Math.floor(R)) return null;
+    for (var k = 0; k < grp.length; k++) if (grp[k].h !== Math.floor(grp[k].h)) return null;
+    var best = { 0: [] };
+    grp.forEach(function (g, i) {
+      Object.keys(best).map(Number).sort(function (a, b) { return b - a; }).forEach(function (s) {
+        var n = s + g.h; if (n <= R && !(n in best)) best[n] = best[s].concat(i);
+      });
+    });
+    return best[R] || null;
+  }
+  function autoInOut(rows, cfg, idx, req, wk) {
+    var out = JSON.parse(JSON.stringify(rows || [])), levels = {}, changes = [], untouched = { leave: 0, sub: 0, nolevel: 0 };
+    var before = {}; out.forEach(function (r) { before[r.id] = { hin: num(r.hin), hout: num(r.hout) }; });
+    out.forEach(function (r) { if (r.note) untouched.leave++; else if (r.subFrom) untouched.sub++; });
+    [['ปวช', 'pvc'], ['ปวส', 'pvs']].forEach(function (pair) {
+      var L = pair[0], key = pair[1], cand = [], fixedIn = 0, total = 0;
+      out.forEach(function (r) {
+        if (r.note) return;
+        var c = calcRow(r, cfg, idx); if (c.level !== L) return;
+        if (r.subFrom) { fixedIn += num(r.hin); return; }
+        var h = num(r.hin) + num(r.hout); if (h <= 0) return;
+        total += h;
+        cand.push({ row: r, h: h, hin0: num(r.hin), v: calcRow(Object.assign({}, r, { hin: 0, hout: 1, note: '' }), cfg, idx).money, inH: 0 });
+      });
+      var q = req && req[key], info = levels[L] = { quota: null, fixedIn: fixedIn, total: total, inH: 0, outH: 0, short: 0, skip: '' };
+      if (!cand.length) { info.skip = 'ไม่มีคาบ'; return; }
+      if (wk && wk[key] === false) { info.skip = 'ไม่ได้ติ๊กระดับนี้'; return; }
+      if (q == null || String(q).trim() === '' || !(num(q) >= 0)) { info.skip = 'ยังไม่ได้ตั้ง ชม.บังคับ'; return; }
+      info.quota = num(q);
+      var R = Math.max(0, info.quota - fixedIn), i = 0;
+      cand.sort(function (a, b) { return a.v - b.v; });
+      while (i < cand.length && R > 0) {
+        var j = i; while (j < cand.length && Math.abs(cand[j].v - cand[i].v) < 1e-9) j++;
+        var grp = cand.slice(i, j).sort(function (a, b) { return b.hin0 - a.hin0; }), T = grp.reduce(function (a, g) { return a + g.h; }, 0);
+        if (T <= R) { grp.forEach(function (g) { g.inH = g.h; }); R -= T; }
+        else {
+          var pick = pickExact(grp, R);
+          if (pick) pick.forEach(function (k) { grp[k].inH = grp[k].h; });
+          else { var left = R; grp.slice().sort(function (a, b) { return (b.hin0 - a.hin0) || (b.h - a.h); }).forEach(function (g) { var t = Math.min(g.h, left); g.inH = t; left -= t; }); }
+          R = 0;
+        }
+        i = j;
+      }
+      info.short = R;
+      cand.forEach(function (g) {
+        g.row.hin = g.inH ? g.inH : ''; g.row.hout = g.h - g.inH ? g.h - g.inH : '';
+        info.inH += g.inH; info.outH += g.h - g.inH;
+      });
+    });
+    out.forEach(function (r) {
+      var b = before[r.id], a = { hin: num(r.hin), hout: num(r.hout) };
+      if (b && (b.hin !== a.hin || b.hout !== a.hout)) changes.push({ id: r.id, before: b, after: a });
+    });
+    out.forEach(function (r) { if (!r.note && !r.subFrom && !calcRow(r, cfg, idx).level && (num(r.hin) + num(r.hout)) > 0) untouched.nolevel++; });
+    return { rows: out, levels: levels, changes: changes, untouched: untouched };
+  }
   function sumRows(rows, cfg, idx) {
     var t = { hin: 0, hout: 0, ded: 0, lv: { 'ปวช': { hin: 0, hout: 0, paid: 0, money: 0 }, 'ปวส': { hin: 0, hout: 0, paid: 0, money: 0 } }, money: 0, calc: [], warn: [] };
     (rows || []).forEach(function (row) {
@@ -439,7 +502,7 @@
     MONTHS: MONTHS, MON_S: MON_S, DOW_S: DOW_S, DOW_L: DOW_L, NOTES: NOTES, TYPE_NAME: TYPE_NAME, FORM_CSS: FORM_CSS,
     esc: esc, num: num, parts: parts, addDays: addDays, dow: dow, thLong: thLong, thShort: thShort, thParts: thParts, daysOf: daysOf,
     bahtText: bahtText, fmt: fmt, normKey: normKey, buildIndex: buildIndex, fullName: fullName,
-    calcRow: calcRow, sumRows: sumRows, monthRounds: monthRounds, weeksIn: weeksIn, computeRound: computeRound,
+    calcRow: calcRow, sumRows: sumRows, autoInOut: autoInOut, monthRounds: monthRounds, weeksIn: weeksIn, computeRound: computeRound,
     renderTeacherPacket: renderTeacherPacket, autoHdr: autoHdr, effHdr: effHdr, HDR_KEYS: HDR_KEYS, autoWk: autoWk, effReq: effReq, baseReq: baseReq, effWk: effWk, WK_KEYS: WK_KEYS, fitText: fitText
   };
 })(typeof window !== 'undefined' ? window : globalThis);

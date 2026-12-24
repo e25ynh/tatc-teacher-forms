@@ -734,6 +734,63 @@
     cur.rows.push({ id: uid(), date: last ? last.date : '', type: last ? last.type : '', subject: '', group: '', time: '', hin: '', hout: '', note: '' });
     cur.dirty = true; saveSheet(); renderRows(); renderChips();
   });
+
+  /* ---------- จัดชม.ใน/นอก อัตโนมัติ (ดู C.autoInOut ใน core.js) ---------- */
+  function weekPlan(tid, wno, rows) {
+    var conf = cfg(), I = idx(), W = weeks().filter(function (x) { return x.no === wno; })[0]; if (!W || !rows.length) return null;
+    var d = S.sheets[sheetId(tid, wno) + 'h'], rq = S.sheets[tid + '_req'], wh = {}; if (d && d.hdr) wh[wno] = d.hdr;
+    var ctx = { cfg: conf, teacher: teacherById(tid), idx: I, weeks: [W], sheets: {}, whdr: wh, req: rq && rq.req };
+    var Wv = { week: W, rows: rows, t: C.sumRows(rows, conf, I) };
+    var res = C.autoInOut(rows, conf, I, C.effReq(ctx, Wv), C.effWk(ctx, Wv));
+    return { tid: tid, week: W, rows: rows, res: res, before: Wv.t, after: C.sumRows(res.rows, conf, I) };
+  }
+  function applyAuto(plans) {
+    var n = 0;
+    plans.forEach(function (p) {
+      if (!p.res.changes.length) return;
+      n++;
+      if (cur && cur.tid === p.tid && cur.wno === p.week.no) { cur.rows = clone(p.res.rows); cur.dirty = true; return; }
+      var id = sheetId(p.tid, p.week.no), d = { teacherId: p.tid, week: p.week.no, rows: clone(p.res.rows), updatedAt: new Date().toISOString() };
+      S.sheets[id] = d; Store.write('sheets/' + id, d).catch(writeErr);
+    });
+    if (cur && cur.dirty) { saveSheet(); renderRows(); renderChips(); }
+    renderEntryHdrSoon(); toast(n ? 'จัดชม.ใน/นอกแล้ว ' + n + ' สัปดาห์' : 'ไม่มีอะไรต้องเปลี่ยน');
+  }
+  $('eAuto').addEventListener('click', function () {
+    if (!cur || !cur.tid) return;
+    if (S.readOnly) { toast('ตอนนี้ดูได้อย่างเดียว'); return; }
+    var tid = cur.tid, mine = weekPlan(tid, cur.wno, cur.rows), all = [];
+    weeks().forEach(function (w) { var p = w.no === cur.wno ? mine : weekPlan(tid, w.no, rowsOf(tid, w.no)); if (p) all.push(p); });
+    var money = function (arr, k) { return arr.reduce(function (a, p) { return a + p[k].money; }, 0); };
+    var changedAll = all.filter(function (p) { return p.res.changes.length; });
+    var nodes = [h('p', { class: 'small', text: 'ระบบเลือกคาบที่ได้เงินต่อชั่วโมงน้อยที่สุดเป็น ชม.ใน (ชม.บังคับ) ก่อน เพื่อให้คาบที่ได้เงินมากเป็น ชม.นอก (เบิกได้) · แยกตามระดับ ปวช./ปวส. · แบ่งชั่วโมงในคาบเดียวได้ · คาบที่ลา/ไปราชการไม่นับเป็น ชม.บังคับ · แถวสอนแทน/ดูแลแทนใช้ตามที่ตั้งไว้ในหมายเหตุ ไม่แตะ' })];
+    if (!mine) nodes.push(h('p', { class: 'note warn', text: 'สัปดาห์นี้ยังไม่มีคาบ' }));
+    else {
+      var L = mine.res.levels;
+      ['ปวช', 'ปวส'].forEach(function (lv) {
+        var i = L[lv]; if (!i || i.skip === 'ไม่มีคาบ') return;
+        var txt = i.skip ? lv + ': ข้าม (' + i.skip + ')'
+          : lv + ': บังคับ ' + C.fmt(i.quota) + ' ชม. → ใน ' + C.fmt(i.inH + i.fixedIn) + ' · นอก (เบิก) ' + C.fmt(i.outH) + (i.fixedIn ? ' (รวมสอนแทน ใน ' + C.fmt(i.fixedIn) + ' ชม.)' : '') + (i.short > 0 ? ' · ⚠ สอนจริงไม่ถึงโควตา ขาดอีก ' + C.fmt(i.short) + ' ชม. จึงเป็น ใน ทั้งหมด ไม่ได้เบิก' : '');
+        nodes.push(h('div', { class: 'small', style: 'margin:2px 0', text: txt }));
+      });
+      var u = mine.res.untouched; if (u.leave || u.sub || u.nolevel) nodes.push(h('div', { class: 'muted small', text: 'ไม่แตะ: ' + [u.leave ? 'แถวลา/ไปราชการ ' + u.leave : '', u.sub ? 'แถวสอนแทน/ดูแลแทน ' + u.sub : '', u.nolevel ? 'แถวที่ไม่พบกลุ่มผู้เรียน (หาระดับไม่ได้) ' + u.nolevel : ''].filter(Boolean).join(' · ') }));
+      var lack = ['ปวช', 'ปวส'].filter(function (lv) { var i = L[lv]; return i && !i.skip && mine.before.lv[lv].hin < i.quota - 1e-9; });
+      nodes.push(h('p', { style: 'margin:8px 0' }, 'สัปดาห์นี้ (ก่อนจัด = ตามที่กรอกไว้) ', h('b', { text: C.fmt(mine.before.money) + ' ฿' }), ' → ', h('b', { text: C.fmt(mine.after.money) + ' ฿' }), mine.res.changes.length ? '  (เปลี่ยน ' + mine.res.changes.length + ' แถว)' : '  (จัดไว้ดีที่สุดอยู่แล้ว)'));
+      if (lack.length) nodes.push(h('p', { class: 'note warn', text: 'ก่อนจัด ชม.ใน ' + lack.join('/') + ' ยังไม่ถึงชม.บังคับ จึงดูเหมือนเบิกได้มากกว่า — ยอดหลังจัดคือยอดที่เบิกได้จริงตามโควตา' }));
+      if (mine.res.changes.length) {
+        var tb = h('table', { class: 'sumtable' }); tb.append(h('tr', null, ['วันที่', 'วิชา', 'กลุ่ม', 'ก่อน ใน/นอก', 'หลัง ใน/นอก'].map(function (x) { return h('th', { text: x }); })));
+        var byId = {}; mine.res.rows.forEach(function (r) { byId[r.id] = r; });
+        mine.res.changes.forEach(function (c) { var r = byId[c.id] || {}; tb.append(h('tr', null, h('td', { text: C.thShort(r.date) }), h('td', { text: r.subject || '' }), h('td', { text: r.group || '' }), h('td', { class: 'n', text: C.fmt(c.before.hin) + ' / ' + C.fmt(c.before.hout) }), h('td', { class: 'n', text: C.fmt(c.after.hin) + ' / ' + C.fmt(c.after.hout) }))); });
+        nodes.push(h('div', { style: 'max-height:220px;overflow:auto' }, tb));
+      }
+    }
+    if (all.length > 1) nodes.push(h('p', { class: 'small', style: 'margin:8px 0' }, 'ทุกสัปดาห์ที่มีคาบ (' + all.length + ' สัปดาห์): ', h('b', { text: C.fmt(money(all, 'before')) + ' ฿' }), ' → ', h('b', { text: C.fmt(money(all, 'after')) + ' ฿' }), ' · มีการเปลี่ยน ' + changedAll.length + ' สัปดาห์'));
+    var btns = [impCloseBtn('ปิด')];
+    if (mine && mine.res.changes.length) btns.push(h('button', { class: 'btn pri', text: 'ใช้กับสัปดาห์นี้', onclick: function () { applyAuto([mine]); impClose(); } }));
+    if (changedAll.length > (mine && mine.res.changes.length ? 1 : 0)) btns.push(h('button', { class: 'btn', text: 'ใช้กับทุกสัปดาห์ (' + changedAll.length + ')', onclick: function () { applyAuto(changedAll); impClose(); } }));
+    nodes.push(h('div', { class: 'row', style: 'justify-content:flex-end;gap:8px;margin-top:10px' }, btns));
+    impShow(nodes, '⚖ จัดชม.ใน/นอกอัตโนมัติ');
+  });
   $('sAdd').addEventListener('click', function () {
     if (!slotCur) return;
     slotCur.slots.push({ id: uid(), dow: 1, type: '', subject: '', group: '', time: '', hin: '', hout: '' });
