@@ -8,7 +8,8 @@
  *   (ชื่อผู้ใช้ใช้ a-z 0-9 _ - ได้ ไม่เกิน 40 ตัว; แบบเดิม USERNAME + PASSWORD ยังใช้ได้ เป็น 1 แผนก)
  * สมัครใช้งานเองจากหน้าล็อกอิน (action: register) เปิดไว้ตามค่าเริ่มต้น — 1 ชื่อแผนก = 1 บัญชี ซ้ำไม่ได้
  *   ปิดการสมัคร: เพิ่ม Script Property  REGISTER = off   (แผนกที่สมัครแล้วจะเห็นเป็น USER:ชื่อ ลบ/เปลี่ยนรหัสได้ที่นั่น)
- * ไม่บังคับ: ANTHROPIC_API_KEY = คีย์ API ของ Anthropic เพื่อเปิดปุ่ม "นำเข้าจาก PDF" ตารางสอน
+ * รหัสผ่านที่ตั้งเอง (USER:ชื่อ = รหัสผ่านธรรมดา) จะถูกแปลงเป็นค่าเข้ารหัส (h1$…) อัตโนมัติเมื่อแผนกนั้นล็อกอินครั้งถัดไป
+ * สำรองข้อมูลอัตโนมัติรายสัปดาห์: เลือกฟังก์ชัน setupBackup ในแถบด้านบนของตัวแก้ไข แล้วกด Run หนึ่งครั้ง (ดูคู่มือ)
  * แล้ว Deploy › New deployment › Web app (Execute as: Me, Who has access: Anyone)
  * ดูขั้นตอนเต็มใน README.md
  */
@@ -34,7 +35,6 @@ function doPost(e) {
     if (req.action === 'list') return out_(list_(user, Number(req.since) || 0));
     if (req.action === 'setMany') return out_(setMany_(user, req.docs || []));
     if (req.action === 'del') return out_(setMany_(user, [{ path: req.path, deleted: true }]));
-    if (req.action === 'parse') return out_(parse_(user, req));
     if (req.action === 'newrecovery') return out_(newRecovery_(user, req));
     if (req.action === 'ping') return out_({ ok: true, user: user, features: features_() });
     return out_({ ok: false, error: 'bad_action' });
@@ -61,6 +61,35 @@ function usersFrom_(all) {
   if (all.USERNAME && all.PASSWORD) { var n0 = String(all.USERNAME).trim().toLowerCase(); if (USER_RE.test(n0) && !u[n0]) u[n0] = String(all.PASSWORD); }
   return u;
 }
+/* ---------------- เข้ารหัสรหัสผ่าน ----------------
+ * USER:ชื่อ เก็บเป็น  h1$เกลือ$แฮช  (HMAC-SHA256 วนซ้ำ HASH_ROUNDS รอบ + SECRET ของระบบ) — ผู้ที่เปิดดู Script Properties ไม่เห็นรหัสผ่านจริง
+ * ถ้าค่าเป็นข้อความธรรมดา (ผู้ดูแลพิมพ์เอง/บัญชีเก่า) ยังล็อกอินได้ และระบบจะแปลงเป็นค่าเข้ารหัสให้เมื่อล็อกอินสำเร็จ */
+var HASH_ROUNDS = 100;
+function hashPw_(name, pw, salt) {
+  var key = secret_() + '|' + salt, v = 'pw|' + name + '|' + pw;
+  for (var i = 0; i < HASH_ROUNDS; i++) v = Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(v, key));
+  return v;
+}
+function makeHash_(name, pw) { var salt = Utilities.getUuid().replace(/-/g, '').slice(0, 16); return 'h1$' + salt + '$' + hashPw_(name, pw, salt); }
+function isHashed_(s) { return /^h1\$[0-9a-f]{16}\$[\w-]+=*$/.test(String(s)); }
+function checkPw_(name, stored, pw) {
+  stored = String(stored || '');
+  if (isHashed_(stored)) { var p = stored.split('$'); return safeEq_(p[2], hashPw_(name, pw, p[1])); }
+  return stored !== '' && safeEq_(stored, pw);
+}
+// แปลงรหัสผ่านธรรมดาของแผนกนี้เป็นค่าเข้ารหัส (เรียกหลังตรวจรหัสผ่านถูกแล้ว) · คืนค่าที่เก็บอยู่ตอนนี้
+function upgradePw_(name, pw) {
+  var P = PropertiesService.getScriptProperties(), lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    var all = P.getProperties(), cur = usersFrom_(all)[name];
+    if (!cur || isHashed_(cur) || !safeEq_(cur, pw)) return cur || '';
+    var h = makeHash_(name, pw);
+    P.setProperty('USER:' + name, h);
+    if (all.USERNAME && String(all.USERNAME).trim().toLowerCase() === name) { P.deleteProperty('USERNAME'); P.deleteProperty('PASSWORD'); } // แบบเดิม 1 แผนก ย้ายมาอยู่ USER: แล้ว
+    return h;
+  } finally { lock.releaseLock(); }
+}
+
 function registerOn_(all) { return String((all || PropertiesService.getScriptProperties().getProperties()).REGISTER || '').trim().toLowerCase() !== 'off'; }
 function users_() {
   var all = PropertiesService.getScriptProperties().getProperties(), u = usersFrom_(all);
@@ -82,11 +111,12 @@ function register_(req) {
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     if (usersFrom_(P.getProperties())[name]) return { ok: false, error: 'name_taken' };
-    P.setProperty('USER:' + name, pw);
+    var stored = makeHash_(name, pw);
+    P.setProperty('USER:' + name, stored);
     var recovery = setRecovery_(name);
   } finally { lock.releaseLock(); }
   cache.put(ck, String(cnt + 1), 3600);
-  return { ok: true, token: makeToken_(name, pw), days: TOKEN_DAYS, user: name, features: features_(), registered: true, recovery: recovery };
+  return { ok: true, token: makeToken_(name, stored), days: TOKEN_DAYS, user: name, features: features_(), registered: true, recovery: recovery };
 }
 
 /* ---------------- ลืมรหัสผ่าน: รหัสกู้คืน ----------------
@@ -113,24 +143,25 @@ function reset_(req) {
   if (fails >= MAX_FAILS) return { ok: false, error: 'locked' };
   if (pw.length < MIN_PASS || pw.length > 100) return { ok: false, error: 'weak_pass' };
   var lock = LockService.getScriptLock(); lock.waitLock(20000);
-  var recovery;
+  var recovery, stored;
   try {
     var all = P.getProperties();
     if (!usersFrom_(all)[name]) { cache.put(key, String(fails + 1), LOCK_SECONDS); return { ok: false, error: 'bad_code' }; }
     if (!all['REC:' + name]) return { ok: false, error: 'no_recovery' };
     if (!safeEq_(all['REC:' + name], recHash_(name, req.code))) { cache.put(key, String(fails + 1), LOCK_SECONDS); return { ok: false, error: 'bad_code' }; }
-    P.setProperty('USER:' + name, pw);          // เปลี่ยนรหัสผ่าน → โทเค็นเดิมของแผนกนี้ใช้ไม่ได้ทุกเครื่อง
+    stored = makeHash_(name, pw);
+    P.setProperty('USER:' + name, stored);      // เปลี่ยนรหัสผ่าน → โทเค็นเดิมของแผนกนี้ใช้ไม่ได้ทุกเครื่อง
     recovery = setRecovery_(name);
   } finally { lock.releaseLock(); }
   cache.remove(key); cache.remove('fails:' + name);
-  return { ok: true, token: makeToken_(name, pw), days: TOKEN_DAYS, user: name, features: features_(), recovery: recovery };
+  return { ok: true, token: makeToken_(name, stored), days: TOKEN_DAYS, user: name, features: features_(), recovery: recovery };
 }
 
 // ล็อกอินอยู่แล้ว ขอรหัสกู้คืนใหม่ (ต้องยืนยันรหัสผ่านปัจจุบัน) — รหัสเก่าใช้ไม่ได้อีก
 function newRecovery_(user, req) {
   var cache = CacheService.getScriptCache(), key = 'fails:' + user, fails = Number(cache.get(key) || 0);
   if (fails >= MAX_FAILS) return { ok: false, error: 'locked' };
-  if (!safeEq_(users_()[user] || '', String(req.pass || ''))) { cache.put(key, String(fails + 1), LOCK_SECONDS); return { ok: false, error: 'bad_login' }; }
+  if (!checkPw_(user, users_()[user], String(req.pass || ''))) { cache.put(key, String(fails + 1), LOCK_SECONDS); return { ok: false, error: 'bad_login' }; }
   cache.remove(key);
   return { ok: true, recovery: setRecovery_(user) };
 }
@@ -140,13 +171,14 @@ function login_(req) {
   var key = 'fails:' + name.slice(0, 40), fails = Number(cache.get(key) || 0);
   if (fails >= MAX_FAILS) return { ok: false, error: 'locked' };
   var U = users_(), good = false, pw = String(req.pass || '');
-  Object.keys(U).forEach(function (n) { if (safeEq_(n, name) && safeEq_(U[n], pw)) good = true; });
+  Object.keys(U).forEach(function (n) { if (safeEq_(n, name) && checkPw_(n, U[n], pw)) good = true; });
   if (!good) { cache.put(key, String(fails + 1), LOCK_SECONDS); return { ok: false, error: 'bad_login' }; }
   cache.remove(key);
-  return { ok: true, token: makeToken_(name, U[name]), days: TOKEN_DAYS, user: name, features: features_() };
+  var stored = isHashed_(U[name]) ? U[name] : upgradePw_(name, pw); // บัญชีเก่ารหัสผ่านธรรมดา → แปลงเป็นค่าเข้ารหัส
+  return { ok: true, token: makeToken_(name, stored), days: TOKEN_DAYS, user: name, features: features_() };
 }
 
-function features_() { return { parse: !!PropertiesService.getScriptProperties().getProperty('ANTHROPIC_API_KEY') }; }
+function features_() { return {}; }
 
 // โทเค็น = หมดอายุ.ผู้ใช้.ลายเซ็น  ผูกกับรหัสผ่านปัจจุบันของแผนกนั้น: เปลี่ยนรหัสผ่านเมื่อไร ทุกเครื่องของแผนกต้องล็อกอินใหม่
 function sign_(text, pass) {
@@ -244,38 +276,26 @@ function setMany_(user, docs) {
   } finally { lock.releaseLock(); }
 }
 
-/* ---------------- อ่านตารางสอนจาก PDF/ภาพ ด้วย Claude API (ไม่บังคับ) ---------------- */
-var PARSE_PER_DAY = 40;          // จำนวนครั้งต่อวันต่อแผนก กันใช้เกินงบ
-var MAX_IMAGES = 6, MAX_B64 = 14000000, MAX_PROMPT = 14000;
-
-function parse_(user, req) {
-  var props = PropertiesService.getScriptProperties(), key = props.getProperty('ANTHROPIC_API_KEY');
-  if (!key) return { ok: false, error: 'no_key' };
-  var images = (req.images || []).filter(function (x) { return typeof x === 'string' && x.length > 100; }), prompt = String(req.prompt || '');
-  var size = images.reduce(function (a, x) { return a + x.length; }, 0);
-  if (!prompt || prompt.length > MAX_PROMPT || images.length > MAX_IMAGES || size > MAX_B64) return { ok: false, error: 'too_big' };
-  var lock = LockService.getScriptLock(); lock.waitLock(20000);
-  try { // นับจำนวนครั้งต่อวัน (เวลาไทย)
-    var day = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyyMMdd'), k = 'PC:' + user, cur = String(props.getProperty(k) || '').split('|');
-    var n = cur[0] === day ? Number(cur[1]) || 0 : 0;
-    if (n >= PARSE_PER_DAY) return { ok: false, error: 'rate_limited' };
-    props.setProperty(k, day + '|' + (n + 1));
-  } finally { lock.releaseLock(); }
-  var content = images.map(function (b) { return { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b } }; });
-  content.push({ type: 'text', text: prompt });
-  var model = props.getProperty('ANTHROPIC_MODEL') || 'claude-sonnet-5-5';
-  var r = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', {
-    method: 'post', contentType: 'application/json', muteHttpExceptions: true,
-    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-    payload: JSON.stringify({ model: model, max_tokens: 8000, messages: [{ role: 'user', content: content }] })
-  });
-  var code = r.getResponseCode(), body = {};
-  try { body = JSON.parse(r.getContentText()); } catch (e) {}
-  if (code !== 200) return { ok: false, error: code === 429 ? 'rate_limited' : 'api', message: String((body.error && body.error.message) || ('HTTP ' + code)).slice(0, 300) };
-  var txt = (body.content || []).map(function (c) { return c.text || ''; }).join('');
-  var m = txt.match(/\{[\s\S]*\}/);
-  if (!m) return { ok: false, error: 'bad_reply' };
-  try { return { ok: true, result: JSON.parse(m[0]) }; } catch (e2) { return { ok: false, error: 'bad_reply' }; }
+/* ---------------- สำรอง Sheet อัตโนมัติรายสัปดาห์ ----------------
+ * วิธีเปิด: ในตัวแก้ไข Apps Script เลือกฟังก์ชัน setupBackup ที่แถบด้านบน แล้วกด Run (อนุญาตสิทธิ์ Drive ตามที่ขอ)
+ * จะสร้างสำเนาของ Google Sheet นี้ลงโฟลเดอร์ "สำรอง …" ใน Drive ทุกวันอาทิตย์ราวตี 2 เก็บย้อนหลัง BACKUP_KEEP ชุด
+ * หมายเหตุ: สำเนาเก็บเฉพาะข้อมูลในชีต (รายวิชา ตารางสอน คาบสอน) ส่วนบัญชีผู้ใช้อยู่ใน Script Properties ไม่ได้อยู่ในชีต */
+var BACKUP_KEEP = 8;
+function setupBackup() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'weeklyBackup_') ScriptApp.deleteTrigger(t); });
+  ScriptApp.newTrigger('weeklyBackup_').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(2).create();
+  return weeklyBackup_(); // ลองสำรองให้ทันที 1 ครั้งเพื่อตรวจว่าใช้ได้
+}
+function weeklyBackup_() {
+  var ss = SpreadsheetApp.getActive(), file = DriveApp.getFileById(ss.getId()), fname = 'สำรอง ' + ss.getName();
+  var it = DriveApp.getFoldersByName(fname), folder = it.hasNext() ? it.next() : DriveApp.createFolder(fname);
+  var stamp = Utilities.formatDate(new Date(), 'Asia/Bangkok', 'yyyy-MM-dd HHmm');
+  file.makeCopy(ss.getName() + ' — สำรอง ' + stamp, folder);
+  var list = [], fi = folder.getFiles();
+  while (fi.hasNext()) { var f = fi.next(); list.push({ f: f, t: f.getDateCreated().getTime() }); }
+  list.sort(function (x, y) { return y.t - x.t; });
+  list.slice(BACKUP_KEEP).forEach(function (x) { x.f.setTrashed(true); });
+  return { ok: true, kept: Math.min(list.length, BACKUP_KEEP), folder: fname };
 }
 
 function out_(obj) {

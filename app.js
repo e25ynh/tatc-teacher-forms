@@ -230,6 +230,7 @@
   function tShort(tid) { var t = teacherById(tid); return t ? 'อ.' + t.first : ''; }
   function putSubRows(tid, wno, fn) {
     if (!tid || tid === cur.tid) return Promise.resolve();
+    if (isLocked(tid, wno)) { toast('ตารางสัปดาห์นี้ของ ' + tShort(tid) + ' ล็อกแล้ว — ใบสอนแทนจะไม่ถูกส่งเข้าตารางของท่าน'); return Promise.resolve(); }
     var rows = fn(clone(liveRows(tid, wno)));
     rows = orderRows(rows);
     subCache[sheetId(tid, wno)] = { rows: rows, at: Date.now() };
@@ -253,21 +254,13 @@
   }
 
 
-  /* ---------------- storage: claude db, or this browser as fallback ---------------- */
+  /* ---------------- storage: Google Sheet via Apps Script (Remote) ---------------- */
   var Store = {
-    db: null, local: null,
     write: function (path, data) {
       if (S.readOnly) return Promise.reject({ code: 'readonly' });
-      if (this.db) return this.db.doc(path).set(data);
-      if (Remote.on) return Remote.write(path, data);
-      this.local[path] = clone(data); this.persist(); dispatch(path, clone(data)); return Promise.resolve();
+      return Remote.write(path, data);
     },
-    remove: function (path) {
-      if (this.db) return this.db.doc(path).delete();
-      if (Remote.on) return Remote.write(path, null, true);
-      delete this.local[path]; this.persist(); dispatch(path, null); return Promise.resolve();
-    },
-    persist: function () { try { localStorage.setItem('otpay-local', JSON.stringify(this.local)); } catch (e) { toast('บันทึกในเครื่องไม่ได้ (พื้นที่เต็ม?)'); } }
+    remove: function (path) { return Remote.write(path, null, true); }
   };
   function dispatch(path, data) {
     var seg = path.split('/');
@@ -280,33 +273,6 @@
     if (code === 'invalid_argument' || code === 'readonly') { S.readOnly = true; showBanner(); setStatus('bad', 'ดูได้อย่างเดียว'); }
     else if (code === 'quota_exceeded') { setStatus('bad', 'พื้นที่ฐานข้อมูลเต็ม'); toast('ฐานข้อมูลเต็ม — ลบข้อมูลเก่าหรือส่งออกไฟล์สำรองก่อน'); }
     else { setStatus('bad', 'บันทึกไม่สำเร็จ'); toast('บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง'); }
-  }
-
-  function startLocal(reason) {
-    if (S.mode) return;
-    S.mode = 'local';
-    try { Store.local = JSON.parse(localStorage.getItem('otpay-local') || '{}') || {}; } catch (e) { Store.local = {}; }
-    Object.keys(Store.local).forEach(function (p) { dispatch(p, clone(Store.local[p])); });
-    MASTER.forEach(function (m) { if (!S.loaded[m]) onMaster(m, null); });
-    setStatus('busy', 'เก็บในเครื่องนี้เท่านั้น');
-    S.bannerReason = reason; showBanner();
-  }
-
-  function startDb(db) {
-    S.mode = 'db'; Store.db = db;
-    var timer = setTimeout(function () { setStatus('bad', 'ยังเชื่อมฐานข้อมูลไม่ได้ — ข้อมูลอาจไม่เป็นปัจจุบัน'); }, 10000);
-    var pending = { config: 1, teachers: 1, subjects: 1, groups: 1, sheets: 1, schedules: 1 };
-    function arrived(k, fromCache) { if (!fromCache) delete pending[k]; if (!Object.keys(pending).length) { clearTimeout(timer); setStatus('ok', 'ซิงก์แล้ว'); } }
-    function fail(e) { clearTimeout(timer); setStatus('bad', 'การเชื่อมต่อขัดข้อง'); console.warn(e); }
-    MASTER.forEach(function (m) {
-      db.doc('master/' + m).onSnapshot(function (s) { onMaster(m, s.exists ? s.data() : null, !s.metadata.fromCache); arrived(m, s.metadata.fromCache); }, fail);
-    });
-    db.collection('sheets').onSnapshot(function (q) {
-      var m = {}; q.docs.forEach(function (d) { m[d.id] = d.data(); }); S.sheets = m; onSheets(); arrived('sheets', q.metadata.fromCache);
-    }, fail);
-    db.collection('schedules').onSnapshot(function (q) {
-      var m = {}; q.docs.forEach(function (d) { m[d.id] = d.data(); }); S.schedules = m; onSchedules(); arrived('schedules', q.metadata.fromCache);
-    }, fail);
   }
 
   /* ---------------- remote mode: department login + Google Sheet (Apps Script) ---------------- */
@@ -340,7 +306,7 @@
     return Remote.call('list', { since: Remote.since }).then(function (j) {
       (j.docs || []).forEach(function (d) { dispatch(d.path, d.deleted ? null : d.data); });
       Remote.since = Math.max(Remote.since, j.since || 0);
-      if (Remote.first) { Remote.first = false; MASTER.forEach(function (m) { if (!S.loaded[m]) onMaster(m, null); }); }
+      if (Remote.first) { Remote.first = false; MASTER.forEach(function (m) { if (!S.loaded[m]) onMaster(m, null); }); setTimeout(maybeWelcome, 600); }
       setStatus('ok', 'ซิงก์แล้ว ' + clock());
     }, function (e) {
       if (e && e.code === 'auth') Remote.expired(); else setStatus('bad', 'เชื่อมต่อไม่ได้ — จะลองใหม่');
@@ -349,8 +315,7 @@
   function startRemote(j) {
     if (j && j.features) Remote.features = j.features;
     if (j && j.user) { Remote.user = j.user; $('logoutBtn').title = 'ออกจากระบบ · แผนก ' + j.user; }
-    $('keyBtn').hidden = false;
-    if ($('sPdf')) $('sPdf').hidden = false; // นำเข้า PDF ผ่าน Apps Script → Claude API (ต้องตั้ง ANTHROPIC_API_KEY)
+    $('keyBtn').hidden = false; $('helpBtn').hidden = false;
     S.mode = 'remote'; Remote.on = true; Remote.first = true; Remote.since = 0; S.sheets = {}; S.schedules = {};
     $('logoutBtn').hidden = false; setStatus('busy', 'กำลังโหลดข้อมูล…');
     pollOnce(); stopPoll();
@@ -382,6 +347,46 @@
   }
   $('loginSwitch').addEventListener('click', function (e) { e.preventDefault(); setMode(loginMode === 'login' ? 'register' : 'login'); });
   $('loginForgot').addEventListener('click', function (e) { e.preventDefault(); setMode('reset'); });
+
+  /* ---------------- ป๊อปอัปเริ่มใช้งานครั้งแรก (ขั้นตอน 1-5) ---------------- */
+  var WELCOME_KEY = 'otpay-welcome-32';
+  function welcomeSeen() { try { return localStorage.getItem(WELCOME_KEY + ':' + (Remote.user || '')) === '1'; } catch (e) { return false; } }
+  function welcomeMark() { try { localStorage.setItem(WELCOME_KEY + ':' + (Remote.user || ''), '1'); } catch (e) {} }
+  function maybeWelcome(tries) {
+    if (welcomeSeen()) return;
+    tries = tries || 0;
+    if ($('impDlg').open || $('loginDlg').open) { if (tries < 300) setTimeout(function () { maybeWelcome(tries + 1); }, 1000); return; } // รอให้ป๊อปอัปรหัสกู้คืน/ล็อกอินปิดก่อน
+    welcomeMark(); showWelcome(); // แสดงอัตโนมัติครั้งเดียวต่อเครื่อง (เปิดดูซ้ำได้ที่ปุ่ม ❓ วิธีใช้)
+  }
+  function gotoTab(t, sub) {
+    impClose();
+    var b = document.querySelector('nav.tabs button[data-tab="' + t + '"]'); if (b) b.click();
+    if (sub) setTimeout(function () { var nav = $('mNav'); if (!nav) return; [].forEach.call(nav.querySelectorAll('button'), function (x) { if (x.textContent === sub) x.click(); }); }, 80);
+  }
+  function showWelcome() {
+    var hasT = teachers().length > 0, hasSch = Object.keys(S.schedules || {}).some(function (k) { return ((S.schedules[k] || {}).slots || []).length; });
+    var hasRows = Object.keys(S.sheets || {}).some(function (k) { return /_w\d+$/.test(k) && ((S.sheets[k] || {}).rows || []).length; });
+    var steps = [
+      { done: hasT, t: 'ตั้งข้อมูลหลัก', d: 'เพิ่มรายชื่อครู รายวิชา และกลุ่มผู้เรียน (ใส่ระดับ ปวช./ปวส. และจำนวนนักเรียน) แล้วเปิดแท็บ ผู้ลงนาม และ อัตรา & สถานศึกษา เพื่อตรวจชื่อกับที่อยู่ — ปฏิทินสัปดาห์และอัตราค่าสอนใส่ให้แล้ว', go: ['ไปที่ ข้อมูลหลัก › ครูผู้สอน', function () { gotoTab('master', 'ครูผู้สอน'); }] },
+      { done: hasSch, t: 'ตั้งตารางสอนประจำ (ทำครั้งเดียว)', d: 'หน้ากรอกคาบสอน › เลือกชื่อครู › เปิดกล่อง “ตารางสอนประจำสัปดาห์” แล้วใส่คาบที่สอนซ้ำทุกสัปดาห์ (หรือกด “นำเข้าจากไฟล์ JSON” ถ้ามีไฟล์ตารางสอนอยู่แล้ว)', go: ['ไปที่ หน้ากรอกคาบสอน', function () { gotoTab('entry'); setTimeout(function () { $('slotBox').open = true; }, 80); }] },
+      { done: hasRows, t: 'กรอกคาบสอนรายสัปดาห์', d: 'กด “⟳ ใส่คาบ ▾ › ดึงจากตารางสอนประจำ” ระบบจะใส่ทุกคาบเป็น ชม.ใน ก่อน แล้วเลือก “⚖ ให้ระบบจัด” (คุ้มสุดตามชม.บังคับ) หรือ “จัดเอง” · ถ้าลา/ไปราชการ/สอนแทน ให้เลือกที่ช่องหมายเหตุ' },
+      { done: false, t: 'ตรวจและพิมพ์ใบเบิก', d: 'แท็บ ② พิมพ์ใบเบิก › เลือกรอบเบิก (เดือน) ตรวจตัวเลข แล้วพิมพ์หรือบันทึกเป็น PDF', go: ['ไปที่ พิมพ์ใบเบิก', function () { gotoTab('print'); }] },
+      { done: false, t: 'ส่งเบิกแล้วให้ล็อกเดือน', d: 'กด “🔒 ล็อกเดือนนี้ (ส่งเบิกแล้ว)” ที่แถบสรุปด้านบนของหน้ากรอกคาบสอน กันตัวเลขเปลี่ยนโดยไม่ตั้งใจ · แท็บ ③ ความคืบหน้า ดูว่าครูทุกคนกรอกครบหรือยัง' }
+    ];
+    var ol = h('ol', { style: 'margin:8px 0 0;padding:0;list-style:none;display:grid;gap:10px' });
+    steps.forEach(function (s, i) {
+      ol.append(h('li', { style: 'display:grid;grid-template-columns:34px 1fr;gap:10px;align-items:start;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:' + (s.done ? 'var(--acc2)' : 'var(--card)') },
+        h('div', { style: 'width:30px;height:30px;border-radius:50%;background:' + (s.done ? 'var(--acc)' : 'var(--mute)') + ';color:#fff;display:grid;place-items:center;font-weight:700', text: s.done ? '✓' : String(i + 1) }),
+        h('div', null, h('div', { style: 'font-weight:700', text: (i + 1) + '. ' + s.t + (s.done ? ' — ทำแล้ว' : '') }), h('div', { class: 'small', style: 'margin:3px 0 6px;line-height:1.55', text: s.d }),
+          s.go ? h('button', { class: 'btn sm', text: s.go[0], onclick: s.go[1] }) : '')));
+    });
+    impShow([h('p', { class: 'small', style: 'margin:0', text: 'ทำตามลำดับนี้ครั้งแรก ครั้งต่อไปทำแค่ข้อ 3-5 ของแต่ละเดือน' }), ol,
+      h('p', { class: 'small', style: 'margin:12px 0 4px', text: '🔑 จำรหัสกู้คืนของแผนกไว้ด้วย (ปุ่ม “รหัสกู้คืน” มุมขวาบน) ใช้ตอนลืมรหัสผ่าน · เปิดหน้านี้อีกได้ที่ปุ่ม “❓ วิธีใช้” มุมขวาบน' }),
+      h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:8px' }, h('button', { class: 'btn pri', text: 'เข้าใจแล้ว เริ่มเลย', onclick: impClose }))],
+      '👋 เริ่มใช้งานครั้งแรก — ทำตามนี้ 5 ขั้น');
+  }
+  $('helpBtn').addEventListener('click', showWelcome);
+
   function showRecovery(code, why) { // แสดงรหัสกู้คืนครั้งเดียว ให้จด/คัดลอก/ดาวน์โหลด
     var box = h('div', { style: 'font:600 22px/1.4 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.06em;text-align:center;padding:14px 8px;margin:10px 0;border:2px dashed var(--line);border-radius:10px;user-select:all', text: code });
     var done = h('button', { class: 'btn pri', text: 'ฉันจดรหัสกู้คืนไว้แล้ว', disabled: true });
@@ -447,25 +452,15 @@
     else showLogin();
   }
 
-  if (!(window.claude && window.claude.use)) { if ($('sPdf')) $('sPdf').hidden = true; } // ปุ่ม PDF→JSON ถูกนำออกแล้ว (โค้ดแปลงยังอยู่แต่ไม่มีปุ่มเรียก)
   function boot() {
     if (Remote.api) { bootRemote(); return; }
-    if (!window.claude || typeof window.claude.use !== 'function') { startLocal('เปิดนอกระบบ Claude — ข้อมูลจะเก็บไว้ในเบราว์เซอร์เครื่องนี้'); return; }
-    var fallback = setTimeout(function () { startLocal('เชื่อมฐานข้อมูลกลางไม่ได้ — ตอนนี้ข้อมูลจะเก็บไว้ในเบราว์เซอร์เครื่องนี้เท่านั้น'); }, 20000);
-    window.claude.use('db').then(function (db) {
-      clearTimeout(fallback);
-      if (S.mode) return;
-      if (!db) { startLocal('เชื่อมฐานข้อมูลกลางไม่ได้ (อาจยังไม่ได้ลงชื่อเข้าใช้) — ตอนนี้ข้อมูลจะเก็บไว้ในเบราว์เซอร์เครื่องนี้เท่านั้น'); return; }
-      startDb(db);
-    }, function () { clearTimeout(fallback); startLocal('เชื่อมฐานข้อมูลกลางไม่ได้'); });
-    window.claude.use('user').then(function (u) {
-      if (!u || !u.can) return;
-      Promise.resolve(u.can('data.write')).then(function (ok) { if (ok === false) { S.readOnly = true; showBanner(); renderAll(); } }, function () {});
-    }, function () {});
+    $('banner').textContent = '';
+    $('banner').append(h('div', { class: 'note bad', text: 'ยังไม่ได้ตั้งค่าที่อยู่ระบบหลังบ้าน — เปิดไฟล์ config.js แล้วใส่ URL ของ Apps Script (ลงท้ายด้วย /exec) ตามคู่มือติดตั้ง' }));
+    setStatus('bad', 'ยังไม่ได้ตั้งค่า');
   }
 
   function showBanner() {
-    var extra = S.bannerReason, b = $('banner'); b.textContent = '';
+    var extra = '', b = $('banner'); b.textContent = '';
     if (extra) b.append(h('div', { class: 'note warn', text: extra + ' · ใช้เมนู ข้อมูลหลัก › สำรองข้อมูล เพื่อนำเข้า/ส่งออกไฟล์ได้' }));
     if (S.readOnly) b.append(h('div', { class: 'note bad', text: 'บัญชีนี้มีสิทธิ์ดูอย่างเดียว แก้ไขหรือบันทึกไม่ได้ (ขอสิทธิ์ Contributor/Editor จากเจ้าของหน้า)' }));
     var empty = MASTER.every(function (m) { return S.loaded[m]; }) && !(S.teachers && S.teachers.length);
@@ -502,6 +497,7 @@
     k = k || { full: true };
     showBanner();
     if (tab === 'entry') renderEntry(k);
+    else if (tab === 'progress') renderProgress();
     else if (tab === 'print') { if (k.full || k.sheets || Object.keys(k).some(function (x) { return x.slice(0, 2) === 'm:'; })) renderPrint(); }
     else if (k.full || (SUBDOC[mtab] && k['m:' + SUBDOC[mtab]] && !(draft && draft.dirty[SUBDOC[mtab]]))) renderMaster();
   }
@@ -513,7 +509,7 @@
       if (cur && cur.dirty) saveSheet.flush();
       tab = b.dataset.tab;
       document.querySelectorAll('nav.tabs button').forEach(function (x) { x.setAttribute('aria-selected', x === b ? 'true' : 'false'); });
-      ['entry', 'print', 'master'].forEach(function (t) { $('tab-' + t).hidden = t !== tab; });
+      ['entry', 'print', 'progress', 'master'].forEach(function (t) { $('tab-' + t).hidden = t !== tab; });
       if (tab === 'master' && !draft) startDraft();
       if (tab === 'print') followEntry();
       renderAll({ full: true });
@@ -554,12 +550,12 @@
 
   var saveSheet = debounce(function () {
     if (!cur || !cur.dirty) return;
+    if (isLocked(cur.tid, cur.wno)) { cur.dirty = false; return; }
     var c = cur, rows = clone(c.rows); c.dirty = false;
     setStatus('busy', 'กำลังบันทึก…');
     var p = sheetId(c.tid, c.wno);
-    if (S.mode === 'db') S.sheets[p] = { teacherId: c.tid, week: c.wno, rows: rows };
     Store.write('sheets/' + p, { teacherId: c.tid, week: c.wno, rows: rows, updatedAt: new Date().toISOString() })
-      .then(function () { setStatus(S.mode === 'db' || S.mode === 'remote' ? 'ok' : 'busy', S.mode === 'db' ? 'บันทึกแล้ว' : S.mode === 'remote' ? 'บันทึกแล้ว ' + clock() : 'บันทึกในเครื่องแล้ว'); }, writeErr);
+      .then(function () { setStatus('ok', 'บันทึกแล้ว ' + clock()); }, writeErr);
   }, 700);
   var saveSlots = debounce(function () {
     if (!slotCur || !slotCur.dirty) return;
@@ -599,8 +595,7 @@
       var n = (cur && w.no === cur.wno && cur.tid === uiPref.teacher) ? cur.rows.length : rowsOf(uiPref.teacher, w.no).length;
       return [String(w.no), weekLabel(w) + (n ? '  (' + n + ' คาบ)' : '')];
     }), uiPref.week);
-    var off = !cur || S.readOnly;
-    ['eAdd', 'eFromSchedule', 'eFillMonth', 'eCopyPrev', 'sAdd'].forEach(function (id) { $(id).disabled = off; });
+    renderEntryButtons();
     groupDatalist();
     if (k.full || k.rows || moved) renderRows();
     if (k.full || k.slots || movedS) renderSlots();
@@ -633,7 +628,8 @@
     $('eTitle').textContent = 'คาบสอน · ' + (w ? weekLabel(w) : '');
     if (!cur.rows.length) { box.append(h('p', { class: 'muted', text: 'ยังไม่มีคาบในสัปดาห์นี้ — กด “ดึงจากตารางสอนประจำ” หรือ “+ เพิ่มคาบ”' })); return; }
     box.append(h('div', { class: 'rh' }, ['วันที่', 'ท/ป', 'รหัสวิชา', 'กลุ่มผู้เรียน', 'เวลา', 'ชม.ใน', 'ชม.นอก', 'หมายเหตุ', 'เบิก', ''].map(function (x) { return h('div', { text: x }); })));
-    var days = w ? C.daysOf(w) : [];
+    var days = w ? C.daysOf(w) : [], lockedNow = isLocked(cur.tid, cur.wno);
+    if (lockedNow) { var rdL = monthOf(cur.wno); box.prepend(h('div', { class: 'lockbar' }, h('span', { text: '🔒 ' + (rdL ? rdL.label : 'เดือนนี้') + 'ของครูคนนี้ล็อกแล้ว (ส่งเบิกแล้ว) — แก้ไขไม่ได้' }), h('button', { class: 'btn sm', text: '🔓 ปลดล็อก', disabled: S.readOnly, onclick: function () { toggleLock(); } }))); }
     var I = idx(), conf = cfg();
     cur.rows.forEach(function (r, i) {
       var calcEl = h('div', { class: 'calc' }), warnEl = h('div', { class: 'warnline' });
@@ -709,7 +705,7 @@
         warnEl
       ]);
       box.append(rowEl); refresh();
-      if (S.readOnly) rowEl.querySelectorAll('input,select,button').forEach(function (x) { x.disabled = true; });
+      if (S.readOnly || lockedNow) rowEl.querySelectorAll('input,select,button').forEach(function (x) { x.disabled = true; });
     });
   }
 
@@ -745,7 +741,8 @@
       h('span', { class: 'chip', title: 'ชั่วโมงนอกเวลาที่เบิกเงินได้' }, 'เบิกคาบนอก ปวช. ', h('b', { text: C.fmt(t.lv['ปวช'].paid) }), ' ชม. · ปวส. ', h('b', { text: C.fmt(t.lv['ปวส'].paid) }), ' ชม.'),
       inOutChip(t, weekReq(cur.tid, cur.wno, cur.rows)) || '',
       h('span', { class: 'chip' }, 'สัปดาห์นี้ ', h('b', { text: C.fmt(t.money) }), ' ฿'),
-      rd ? h('span', { class: 'chip' }, rd.month + ' รวม ', h('b', { text: C.fmt(monthMoney) }), ' ฿') : ''
+      rd ? h('span', { class: 'chip' }, rd.month + ' รวม ', h('b', { text: C.fmt(monthMoney) }), ' ฿') : '',
+      rd ? h('button', { class: 'btn sm', disabled: S.readOnly, title: 'ล็อกเมื่อส่งใบเบิกของเดือนนี้แล้ว เพื่อกันตัวเลขเปลี่ยนโดยไม่ตั้งใจ (ปลดล็อกได้ทุกเมื่อ)', text: isLocked(cur.tid, cur.wno) ? '🔓 ปลดล็อกเดือนนี้' : '🔒 ล็อกเดือนนี้ (ส่งเบิกแล้ว)', onclick: function () { toggleLock(); } }) : ''
     );
   }
 
@@ -778,13 +775,65 @@
   $('ePrev').addEventListener('click', function () { stepWeek(-1); });
   $('eNext').addEventListener('click', function () { stepWeek(1); });
   $('eAdd').addEventListener('click', function () {
-    if (!cur) return;
+    if (!cur || isLocked(cur.tid, cur.wno)) return;
     var last = cur.rows[cur.rows.length - 1];
     cur.rows.push({ id: uid(), date: last ? last.date : '', type: last ? last.type : '', subject: '', group: '', time: '', hin: '', hout: '', note: '' });
     cur.dirty = true; saveSheet(); renderRows(); renderChips();
   });
 
   /* ---------- จัดชม.ใน/นอก อัตโนมัติ (ดู C.autoInOut ใน core.js) ---------- */
+  /* ---------- ล็อกเดือนที่ส่งเบิกแล้ว (ต่อครู ต่อเดือน) ---------- */
+  function monthOf(wno) { return C.monthRounds(weeks()).filter(function (r) { return wno >= r.from && wno <= r.to; })[0] || null; }
+  function isLocked(tid, wno) { var rd = monthOf(wno), d = S.sheets[tid + '_lock']; return !!(rd && d && d.locks && d.locks[rd.key]); }
+  function setLock(tid, wno, on) {
+    var rd = monthOf(wno); if (!rd) return;
+    if (cur && cur.dirty) saveSheet.flush();
+    var id = tid + '_lock', d = clone(S.sheets[id] || { teacherId: tid, locks: {} }); d.locks = d.locks || {};
+    if (on) d.locks[rd.key] = { at: new Date().toISOString(), label: rd.label }; else delete d.locks[rd.key];
+    d.updatedAt = new Date().toISOString(); S.sheets[id] = d;
+    Store.write('sheets/' + id, d).catch(writeErr);
+    renderRows(); renderChips(); renderEntryButtons();
+    toast(on ? 'ล็อก' + rd.label + 'แล้ว — แก้ไขไม่ได้จนกว่าจะปลดล็อก' : 'ปลดล็อก' + rd.label + 'แล้ว');
+  }
+  function toggleLock() {
+    if (!cur || S.readOnly) return; var rd = monthOf(cur.wno); if (!rd) return;
+    var on = !isLocked(cur.tid, cur.wno), nm = teacherName(teacherById(cur.tid));
+    ask(on ? 'ล็อก' + rd.label + 'ของ ' + nm + '? (ทุกสัปดาห์ในเดือนนี้จะแก้ไข/จัดอัตโนมัติ/ดึงตารางไม่ได้ จนกว่าจะปลดล็อก)' : 'ปลดล็อก' + rd.label + 'ของ ' + nm + '? ตัวเลขอาจเปลี่ยนจากที่ส่งเบิกไปแล้ว', on ? 'ล็อก' : 'ปลดล็อก').then(function (ok) { if (ok) setLock(cur.tid, cur.wno, on); });
+  }
+
+  /* ---------- เลิกทำ (จัดอัตโนมัติ / ดึงตาราง / คัดลอกสัปดาห์ก่อน) ---------- */
+  var undoStack = [];
+  function snapRows(label, items) {
+    undoStack.push({ label: label, items: items.map(function (i) { return { tid: i.tid, wno: i.wno, rows: clone(i.rows) }; }) });
+    if (undoStack.length > 10) undoStack.shift(); renderUndo();
+  }
+  function renderUndo() { var b = $('eUndo'), u = undoStack[undoStack.length - 1]; b.hidden = !u; if (u) b.textContent = '↶ เลิกทำ: ' + u.label; b.disabled = !!S.readOnly; }
+  $('eUndo').addEventListener('click', function () {
+    var u = undoStack[undoStack.length - 1]; if (!u || S.readOnly) return;
+    if (u.items.some(function (it) { return isLocked(it.tid, it.wno); })) { toast('มีสัปดาห์ที่ล็อกแล้ว — ปลดล็อกก่อนจึงจะเลิกทำได้'); return; }
+    undoStack.pop();
+    u.items.forEach(function (it) {
+      if (cur && cur.tid === it.tid && cur.wno === it.wno) {
+        cur.rows.forEach(function (r) { if (r.sub && r.note) syncSub(Object.assign({}, r, { note: '' }), r.sub); }); // ถอนใบสอนแทนที่ส่งไปชุดปัจจุบัน แล้วส่งใหม่ตามชุดที่คืนมา
+        cur.rows = clone(it.rows); cur.dirty = true;
+        cur.rows.forEach(function (r) { if (r.sub && r.note) syncSub(r, ''); });
+      } else {
+        var id = sheetId(it.tid, it.wno), d = { teacherId: it.tid, week: it.wno, rows: clone(it.rows), updatedAt: new Date().toISOString() };
+        S.sheets[id] = d; Store.write('sheets/' + id, d).catch(writeErr);
+      }
+    });
+    if (cur && cur.dirty) saveSheet();
+    renderRows(); renderChips(); renderEntryHdrSoon(); renderUndo(); toast('เลิกทำ “' + u.label + '” แล้ว');
+  });
+  function renderEntryButtons() {
+    var lk = !!cur && isLocked(cur.tid, cur.wno), off = !cur || S.readOnly || lk;
+    ['eAdd', 'eFromSchedule', 'eFillMonth', 'eCopyPrev', 'eAuto'].forEach(function (id) { $(id).disabled = off; });
+    $('sAdd').disabled = !cur || S.readOnly; $('eFillMenu').classList.toggle('dis', off);
+    if (off) $('eFillMenu').open = false;
+    renderUndo();
+  }
+  document.addEventListener('click', function (e) { var m = $('eFillMenu'); if (m.open && (!m.contains(e.target) || (e.target.closest && e.target.closest('.menuList button')))) m.open = false; });
+
   function weekPlan(tid, wno, rows) {
     var conf = cfg(), I = idx(), W = weeks().filter(function (x) { return x.no === wno; })[0]; if (!W || !rows.length) return null;
     var d = S.sheets[sheetId(tid, wno) + 'h'], rq = S.sheets[tid + '_req'], wh = {}; if (d && d.hdr) wh[wno] = d.hdr;
@@ -795,6 +844,7 @@
   }
   function applyAuto(plans) {
     var n = 0;
+    var ch = plans.filter(function (p) { return p.res.changes.length; }); if (ch.length) snapRows('จัดชม.ใน/นอก', ch.map(function (p) { return { tid: p.tid, wno: p.week.no, rows: p.rows }; }));
     plans.forEach(function (p) {
       if (!p.res.changes.length) return;
       n++;
@@ -808,8 +858,9 @@
   $('eAuto').addEventListener('click', function () {
     if (!cur || !cur.tid) return;
     if (S.readOnly) { toast('ตอนนี้ดูได้อย่างเดียว'); return; }
+    if (isLocked(cur.tid, cur.wno)) { toast('สัปดาห์นี้ล็อกแล้ว — ปลดล็อกก่อนจึงจะจัดได้'); return; }
     var tid = cur.tid, mine = weekPlan(tid, cur.wno, cur.rows), all = [];
-    weeks().forEach(function (w) { var p = w.no === cur.wno ? mine : weekPlan(tid, w.no, rowsOf(tid, w.no)); if (p) all.push(p); });
+    weeks().forEach(function (w) { if (isLocked(tid, w.no)) return; var p = w.no === cur.wno ? mine : weekPlan(tid, w.no, rowsOf(tid, w.no)); if (p) all.push(p); });
     var money = function (arr, k) { return arr.reduce(function (a, p) { return a + p[k].money; }, 0); };
     var changedAll = all.filter(function (p) { return p.res.changes.length; });
     var nodes = [h('p', { class: 'small', text: 'ระบบเลือกคาบที่ได้เงินต่อชั่วโมงน้อยที่สุดเป็น ชม.ใน (ชม.บังคับ) ก่อน เพื่อให้คาบที่ได้เงินมากเป็น ชม.นอก (เบิกได้) · ถ้าได้เงินเท่ากัน จะเติม ชม.ใน เรียงจากวัน/เวลาก่อนไปหลัง (จันทร์ก่อน) · แยกตามระดับ ปวช./ปวส. · แบ่งชั่วโมงในคาบเดียวได้ · คาบที่ลา/ไปราชการไม่นับเป็น ชม.บังคับ · แถวสอนแทน/ดูแลแทนใช้ตามที่ตั้งไว้ในหมายเหตุ ไม่แตะ' })];
@@ -845,105 +896,11 @@
     slotCur.slots.push({ id: uid(), dow: 1, type: '', subject: '', group: '', time: '', hin: '', hout: '' });
     slotCur.dirty = true; $('slotBox').open = true; renderSlots();
   });
-  /* ---------- import a weekly timetable from a PDF (RMS export or a scan) ---------- */
-  var pdfLibP = null;
-  function loadPdfLib() {
-    if (!pdfLibP) pdfLibP = import(new URL('pdf.min.mjs', document.baseURI).href).then(function (m) {
-      m.GlobalWorkerOptions.workerSrc = new URL('pdf.worker.min.mjs', document.baseURI).href; return m;
-    });
-    return pdfLibP;
-  }
-  function canvasBlob(cv) { return new Promise(function (ok) { cv.toBlob(ok, 'image/jpeg', 0.85); }); }
-  function fileToInputs(file) { // → {text, images[]}: page images so Thai text reads right even from scans
-    if (/^image\//.test(file.type)) return Promise.resolve({ text: '', images: [file] });
-    return loadPdfLib().then(function (lib) { return file.arrayBuffer().then(function (buf) { return lib.getDocument({ data: buf }).promise; }); }).then(function (doc) {
-      var n = Math.min(doc.numPages, 4), out = { text: '', images: [] }, chain = Promise.resolve();
-      for (var i = 1; i <= n; i++) (function (no) {
-        chain = chain.then(function () { return doc.getPage(no); }).then(function (pg) {
-          var v0 = pg.getViewport({ scale: 1 }), sc = Math.min(2.5, 1700 / Math.max(v0.width, v0.height)), vp = pg.getViewport({ scale: sc });
-          var cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
-          var cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
-          return pg.getTextContent().then(function (tc) { out.text += '\n--- หน้า ' + no + ' ---\n' + tc.items.map(function (it) { return it.str; }).join(' '); })
-            .then(function () { return pg.render({ canvasContext: cx, viewport: vp }).promise; })
-            .then(function () { return canvasBlob(cv); }).then(function (b) { out.images.push(b); });
-        });
-      })(i);
-      return chain.then(function () { return out; });
-    });
-  }
-  function blobB64(b) { return new Promise(function (ok, no) { var r = new FileReader(); r.onload = function () { ok(String(r.result).split(',')[1] || ''); }; r.onerror = no; r.readAsDataURL(b); }); }
-  function pagesOf(file) { // → {n, page(no):Promise<Blob>}
-    if (/^image\//.test(file.type)) return Promise.resolve({ n: 1, page: function () { return Promise.resolve(file); } });
-    return loadPdfLib().then(function (lib) { return file.arrayBuffer().then(function (buf) { return lib.getDocument({ data: buf }).promise; }); }).then(function (doc) {
-      return { n: doc.numPages, page: function (no) {
-        return doc.getPage(no).then(function (pg) {
-          var v0 = pg.getViewport({ scale: 1 }), sc = Math.min(2.5, 1700 / Math.max(v0.width, v0.height)), vp = pg.getViewport({ scale: sc });
-          var cv = document.createElement('canvas'); cv.width = Math.round(vp.width); cv.height = Math.round(vp.height);
-          var cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height);
-          return pg.render({ canvasContext: cx, viewport: vp }).promise.then(function () { return canvasBlob(cv); });
-        });
-      } };
-    });
-  }
-  function remoteSample() { // เรียก Claude ผ่านแบ็กเอนด์ Apps Script (action: parse)
-    return {
-      limits: function () { return Promise.resolve({ images: true }); },
-      json: function (ask, opts) {
-        return Promise.all(((opts && opts.images) || []).map(blobB64)).then(function (imgs) { return Remote.call('parse', { prompt: ask, images: imgs }); })
-          .then(function (j) { return j.result; }, function (e) { if (e && e.code === 'auth') Remote.expired(); throw e; });
-      }
-    };
-  }
-  var IMP_PROMPT = [
-    'คุณอ่านตารางสอนรายสัปดาห์ของครูหนึ่งคน (มักเป็นไฟล์จากระบบ RMS ของวิทยาลัยอาชีวศึกษาไทย หรือภาพสแกน) แล้วแปลงเป็นรายการคาบสอน',
-    'ตอบเป็น JSON อย่างเดียว รูปแบบ {"teacher":"ชื่อครูตามเอกสาร หรือ \\"\\"","slots":[{"dow":1,"type":"ท","subject":"20001-1001","name":"ชื่อวิชา","group":"ชย.1/1-2","start":"08.00","end":"09.00","hours":1}]}',
-    'กติกา: dow 1=จันทร์ 2=อังคาร 3=พุธ 4=พฤหัสบดี 5=ศุกร์ 6=เสาร์ 0=อาทิตย์ · type "ท"=ทฤษฎี "ป"=ปฏิบัติ ถ้าไม่ระบุใช้ ""',
-    'ถ้าคาบเดียวกันมีทั้งทฤษฎีและปฏิบัติ (เช่น ท-ป 1-2 หรือ 1-2-3) ให้แยกเป็น 2 รายการต่อกัน: ทฤษฎีก่อน แล้วปฏิบัติ แบ่งเวลาตามจำนวนชั่วโมง',
-    'เวลาใช้รูปแบบ HH.MM 24 ชั่วโมง · hours = จำนวนชั่วโมงของรายการนั้น · group ใช้ชื่อกลุ่มตามเอกสาร ถ้ามีหลายกลุ่มเรียนพร้อมกันคั่นด้วยจุลภาค',
-    'ข้ามช่องที่ไม่ใช่การสอน เช่น พักเที่ยง กิจกรรมหน้าเสาธง ประชุม · ห้ามเดาข้อมูลที่ไม่มีในเอกสาร ถ้าอ่านไม่ชัดให้ใส่ค่าที่เห็นใกล้เคียงที่สุด',
-    'ช่องที่ผสานหลายคาบ (เส้นขอบกว้างกี่คาบ) ให้ start/end ครอบทุกคาบนั้น · group ไม่ต้องใส่คำว่า Ex หรือจำนวนนักเรียนในวงเล็บ',
-    'ถ้ามุมบนขวาเขียน "สัปดาห์ที่ X - Y" ให้ใส่ "weeks":"X-Y" · ถ้าหัวตารางมีรายวิชาพร้อมช่อง "ช" (ชั่วโมง/สัปดาห์) ให้ใส่ "totals":{"รหัสวิชา":ชั่วโมงในช่อง ช} ไว้ตรวจความถูกต้อง'
-  ].join('\n');
   function hm(x) { var m = String(x || '').trim().replace(':', '.').match(/^(\d{1,2})\.?(\d{2})?$/); return m ? ('0' + m[1]).slice(-2) + '.' + (m[2] || '00') : String(x || '').trim(); }
   function impDialog() { return $('impDlg'); }
-  function impShow(nodes, title) { $('impTitle').textContent = title || 'นำเข้าตารางสอนจาก PDF'; var b = $('impBody'); b.textContent = ''; [].concat(nodes).forEach(function (n) { if (n) b.append(n); }); var d = impDialog(); if (!d.open) { if (d.showModal) d.showModal(); else d.setAttribute('open', ''); } }
+  function impShow(nodes, title) { $('impTitle').textContent = title || 'นำเข้าตารางสอน'; var b = $('impBody'); b.textContent = ''; [].concat(nodes).forEach(function (n) { if (n) b.append(n); }); var d = impDialog(); if (!d.open) { if (d.showModal) d.showModal(); else d.setAttribute('open', ''); } }
   function impClose() { var d = impDialog(); if (d.close) d.close(); else d.removeAttribute('open'); }
   function impCloseBtn(t) { return h('button', { class: 'btn', text: t || 'ปิด', onclick: impClose }); }
-  $('sPdf').addEventListener('click', function () { if (!slotCur || S.readOnly) return; $('sPdfFile').value = ''; $('sPdfFile').click(); });
-  $('sPdfFile').addEventListener('change', function (e) {
-    var file = e.target.files && e.target.files[0]; if (!file || !slotCur) return;
-    var tid = slotCur.tid, t = teacherById(tid), ac = new AbortController();
-    var msg = h('p', null, h('span', { class: 'spin' }), h('span', { text: 'กำลังเปิดไฟล์ ' + file.name + ' …' }));
-    impShow([msg, h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { class: 'btn', text: 'ยกเลิก', onclick: function () { ac.abort(); impClose(); } }))]);
-    var say = function (x) { msg.lastChild.textContent = x; };
-    var sample = window.claude && window.claude.use ? window.claude.use('sample') : Remote.on ? Promise.resolve(remoteSample()) : Promise.resolve(null);
-    Promise.all([sample, fileToInputs(file)]).then(function (r) {
-      var smp = r[0], inp = r[1];
-      if (!smp) throw { code: 'no_sample' };
-      say('ให้ Claude อ่านตารางสอน (' + inp.images.length + ' หน้า) … ใช้เวลาประมาณ 20–60 วินาที');
-      return smp.limits().then(function (lim) {
-        var useImg = lim && lim.images;
-        if (!useImg && inp.text.replace(/[\s\-–หน้า0-9]/g, '').length < 40) throw { code: 'no_text' };
-        var ask = IMP_PROMPT + '\n\nครูที่กำลังนำเข้า: ' + teacherName(t) + (useImg ? '\nภาพแนบคือหน้าของไฟล์ ใช้ภาพเป็นหลัก ข้อความด้านล่างดึงจาก PDF อาจเรียงสระผิด ใช้ช่วยอ่านรหัสวิชาและตัวเลข' : '') + '\n\nข้อความจาก PDF:\n' + (inp.text || '(ไม่มี — เป็นไฟล์สแกน)').slice(0, 20000);
-        return smp.json(ask, { images: useImg ? inp.images : undefined, signal: ac.signal, modelTier: 'complex' });
-      });
-    }).then(function (res) {
-      var list = slotsFromResult(res);
-      if (!list.length) throw { code: 'empty' };
-      impPreview(tid, list, res.teacher || '');
-    }).catch(function (err) {
-      if (ac.signal.aborted) return;
-      var c = err && err.code, txt = c === 'no_sample' || c === 'not_granted' ? 'หน้านี้ยังเรียกใช้ Claude อ่านไฟล์ไม่ได้ (ต้องเปิดเว็บแอปใน claude.ai และกดอนุญาตเมื่อระบบถาม)'
-        : c === 'no_key' ? 'ยังไม่ได้เปิดใช้การอ่าน PDF — ผู้ดูแลต้องใส่ ANTHROPIC_API_KEY ใน Script Properties ของ Apps Script (ดูคู่มือติดตั้ง)'
-        : c === 'too_big' ? 'ไฟล์ใหญ่เกินไป — ลองไฟล์ที่เล็กลงหรือไม่เกิน 4 หน้า'
-        : c === 'bad_reply' ? 'Claude ตอบกลับในรูปแบบที่อ่านไม่ได้ ลองอีกครั้ง'
-        : c === 'rate_limited' ? 'ใช้งานถี่เกินไป (หรือครบโควตาต่อวันของแผนก) รอสักครู่แล้วลองใหม่'
-        : c === 'no_text' ? 'ไฟล์นี้เป็นภาพสแกน แต่หน้านี้ส่งภาพให้ Claude อ่านไม่ได้'
-        : c === 'empty' ? 'อ่านไฟล์แล้วแต่ไม่พบคาบสอน — ตรวจว่าเป็นไฟล์ตารางสอนรายสัปดาห์'
-        : 'อ่านไฟล์ไม่สำเร็จ' + (err && err.message ? ': ' + err.message : '');
-      impShow([h('p', { class: 'note bad', text: txt }), h('div', { class: 'row', style: 'justify-content:flex-end' }, impCloseBtn())]);
-    });
-  });
   var DOW_TH = { 'อา': 0, 'จ': 1, 'อ': 2, 'พ': 3, 'พฤ': 4, 'ศ': 5, 'ส': 6 };
   function slotsFromResult(res) { // {teacher, slots:[{dow,type,subject,name,group,start,end|time,hours}]} → รายการที่ตรวจแล้ว
     var arr = Array.isArray(res) ? res : (res && Array.isArray(res.slots) ? res.slots : []);
@@ -968,93 +925,6 @@
       impShow([h('p', { class: 'note bad', text: c === 'bad_json' ? 'อ่านไฟล์ไม่ได้ — ต้องเป็นไฟล์ JSON ตารางสอน' : c === 'empty' ? 'ไม่พบรายการคาบสอนในไฟล์ (ต้องมี slots ที่มี subject หรือ group)' : 'อ่านไฟล์ไม่สำเร็จ' }), h('div', { class: 'row', style: 'justify-content:flex-end' }, impCloseBtn())]);
     });
   });
-  /* ---------- แปลง PDF/ภาพสแกน → ไฟล์ JSON (ครู 1 คนต่อ 1 หน้า) ---------- */
-  function parseRange(txt, n) {
-    txt = String(txt || '').replace(/[\s]/g, ''); var out = [];
-    if (!txt) { for (var i = 1; i <= n; i++) out.push(i); return out; }
-    txt.split(',').forEach(function (part) {
-      var m = part.match(/^(\d+)(?:-(\d+))?$/); if (!m) return;
-      var a = Number(m[1]), b = m[2] ? Number(m[2]) : a; for (var k = Math.max(1, a); k <= Math.min(n, b); k++) if (out.indexOf(k) < 0) out.push(k);
-    });
-    return out.sort(function (a, b) { return a - b; });
-  }
-  function slotOut(x) { var tm = String(x.time || '').split('-'); return { dow: x.dow, type: x.type, subject: x.subject, name: x.name, group: x.group, start: tm[0] || '', end: tm[1] || '', hours: x.hours }; }
-  function dlJson(name, obj) {
-    var a = document.createElement('a'), url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 1)], { type: 'application/json' }));
-    a.href = url; a.download = name.replace(/[^\u0E00-\u0E7Fa-zA-Z0-9 ._-]/g, '') || 'timetable.json'; document.body.append(a); a.click();
-    setTimeout(function () { URL.revokeObjectURL(url); a.remove(); }, 1500);
-  }
-  var CONV_ERR = function (err) {
-    var c = err && err.code;
-    return c === 'no_sample' || c === 'not_granted' ? 'หน้านี้ยังเรียกใช้ Claude อ่านไฟล์ไม่ได้ (ต้องเข้าสู่ระบบก่อน หรือเปิดใน claude.ai)'
-      : c === 'no_key' ? 'ยังไม่ได้เปิดใช้การอ่าน PDF — ผู้ดูแลต้องใส่ ANTHROPIC_API_KEY ใน Script Properties ของ Apps Script (ดูคู่มือติดตั้ง)'
-      : c === 'rate_limited' ? 'ครบโควตาต่อวันของแผนก (40 หน้า/วัน) หรือใช้งานถี่เกินไป — ลองใหม่ภายหลัง'
-      : c === 'too_big' ? 'หน้านี้ใหญ่เกินไป' : c === 'bad_reply' ? 'Claude ตอบกลับในรูปแบบที่อ่านไม่ได้' : 'อ่านไม่สำเร็จ' + (err && err.message ? ': ' + err.message : '');
-  };
-  $('sConv').addEventListener('click', function () { $('sConvFile').value = ''; $('sConvFile').click(); });
-  $('sConvFile').addEventListener('change', function (e) {
-    var file = e.target.files && e.target.files[0]; if (!file) return;
-    var ac = new AbortController(), msg = h('p', null, h('span', { class: 'spin' }), h('span', { text: 'กำลังเปิดไฟล์ ' + file.name + ' …' }));
-    impShow([msg, h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { class: 'btn', text: 'ยกเลิก', onclick: function () { ac.abort(); impClose(); } }))]);
-    var sample = window.claude && window.claude.use ? window.claude.use('sample') : Remote.on ? Promise.resolve(remoteSample()) : Promise.resolve(null);
-    Promise.all([sample, pagesOf(file)]).then(function (r) {
-      if (ac.signal.aborted) return;
-      var smp = r[0], pg = r[1]; if (!smp) throw { code: 'no_sample' };
-      var rng = h('input', { type: 'text', placeholder: 'ว่าง = ทุกหน้า เช่น 3-10', style: 'width:11em' });
-      impShow([
-        h('p', { text: 'ไฟล์ "' + file.name + '" มี ' + pg.n + ' หน้า' }),
-        h('p', { class: 'muted small', text: 'ให้ Claude อ่านทีละหน้า (1 หน้า = ครู 1 คน) ใช้โควตา 1 ครั้ง/หน้า จากโควตา 40 ครั้ง/วัน/แผนก — ถ้าหน้าแรกๆ เป็นหน้าปก ให้ระบุเฉพาะหน้าตารางสอน' }),
-        h('label', null, 'แปลงหน้าที่ ', rng),
-        h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:12px;gap:8px' }, impCloseBtn('ยกเลิก'), h('button', { class: 'btn pri', text: 'เริ่มแปลง', onclick: function () { runConv(file, smp, pg, parseRange(rng.value, pg.n)); } }))
-      ]);
-    }).catch(function (err) { if (!ac.signal.aborted) impShow([h('p', { class: 'note bad', text: CONV_ERR(err) }), h('div', { class: 'row', style: 'justify-content:flex-end' }, impCloseBtn())]); });
-  });
-  function runConv(file, smp, pg, pages) {
-    if (!pages.length) { toast('ไม่พบหมายเลขหน้าที่ระบุ'); return; }
-    var ac = new AbortController(), msg = h('p', null, h('span', { class: 'spin' }), h('span', { text: '' })), rows = [], fatal = null;
-    impShow([msg, h('div', { class: 'row', style: 'justify-content:flex-end' }, h('button', { class: 'btn', text: 'ยกเลิก', onclick: function () { ac.abort(); impClose(); } }))]);
-    var chain = Promise.resolve();
-    pages.forEach(function (no, i) {
-      chain = chain.then(function () {
-        if (ac.signal.aborted || fatal) return;
-        msg.lastChild.textContent = 'กำลังอ่านหน้า ' + no + ' (' + (i + 1) + '/' + pages.length + ') … หน้าละประมาณ 20–60 วินาที';
-        return pg.page(no).then(function (b) {
-          return smp.json(IMP_PROMPT + '\n\nอ่านเฉพาะหน้านี้หน้าเดียว (ครู 1 คน) ถ้าหน้านี้ไม่ใช่ตารางสอนให้ตอบ {"teacher":"","slots":[]}', { images: [b], signal: ac.signal, modelTier: 'complex' });
-        }).then(function (res) {
-          var list = slotsFromResult(res), sums = {}, warn = [];
-          list.forEach(function (x) { if (x.subject) sums[x.subject] = (sums[x.subject] || 0) + x.hours; });
-          if (res && res.totals && typeof res.totals === 'object') Object.keys(res.totals).forEach(function (c) { var want = Number(res.totals[c]); if (want && Math.abs((sums[c] || 0) - want) > 0.01) warn.push(c + ': ในตาราง ' + fmtN(sums[c] || 0) + ' ชม. ≠ หัวตาราง ' + fmtN(want)); });
-          rows.push({ page: no, teacher: String((res && res.teacher) || ''), weeks: String((res && res.weeks) || ''), slots: list, warn: warn, hours: list.reduce(function (a, x) { return a + x.hours; }, 0) });
-        }, function (err) {
-          if (ac.signal.aborted) return;
-          var c = err && err.code;
-          if (c === 'auth' || c === 'no_key' || c === 'rate_limited' || c === 'no_sample') { fatal = err; return; }
-          rows.push({ page: no, teacher: '', weeks: '', slots: [], warn: [], fail: CONV_ERR(err), hours: 0 });
-        });
-      });
-    });
-    chain.then(function () {
-      if (ac.signal.aborted) return;
-      var ok = rows.filter(function (r) { return r.slots.length; });
-      var tb = h('table'); tb.append(h('tr', null, h('th', { text: 'หน้า' }), h('th', { text: 'ครู' }), h('th', { text: 'สัปดาห์' }), h('th', { class: 'c', text: 'คาบ' }), h('th', { class: 'c', text: 'ชม.' }), h('th', { text: 'ผลตรวจ' })));
-      rows.forEach(function (r) {
-        tb.append(h('tr', { class: r.warn.length || r.fail ? 'new' : '' }, h('td', { text: String(r.page) }), h('td', { text: r.teacher || '—' }), h('td', { text: r.weeks || '—' }), h('td', { class: 'c', text: String(r.slots.length) }), h('td', { class: 'c', text: fmtN(r.hours) }),
-          h('td', { text: r.fail ? '✗ ' + r.fail : r.warn.length ? '⚠ ' + r.warn.join(' · ') : r.slots.length ? '✓ ชั่วโมงตรงหัวตาราง' : 'ข้าม (ไม่พบตารางสอน)' })));
-      });
-      var nodes = [];
-      if (fatal) nodes.push(h('p', { class: 'note bad', text: 'หยุดกลางทาง: ' + CONV_ERR(fatal) + (ok.length ? ' · ผลที่อ่านได้แล้วดาวน์โหลดได้ด้านล่าง' : '') }));
-      nodes.push(h('p', { class: 'muted small', text: 'แปลงแล้ว ' + ok.length + ' จาก ' + pages.length + ' หน้า — ตรวจชื่อครู ชั่วโมง และแถวที่มี ⚠ ก่อนใช้ (นำเข้าแล้วก็ยังดูตัวอย่างและแก้ได้อีกรอบ)' }), h('div', { class: 'tw' }, tb));
-      var btns = [impCloseBtn()];
-      if (ok.length) btns.push(h('button', { class: 'btn pri', text: '⬇ ดาวน์โหลดไฟล์ JSON', onclick: function () {
-        var tts = ok.map(function (r) { return { teacher: r.teacher, weeks: r.weeks, source: file.name + ' หน้า ' + r.page, slots: r.slots.map(slotOut) }; });
-        var base = file.name.replace(/\.[^.]+$/, '');
-        if (tts.length === 1) dlJson('ตารางสอน ' + (tts[0].teacher || base) + (tts[0].weeks ? ' สัปดาห์' + tts[0].weeks : '') + '.json', tts[0]);
-        else dlJson('ตารางสอน ' + base + '.json', { timetables: tts });
-      } }));
-      nodes.push(h('div', { class: 'row', style: 'justify-content:flex-end;margin-top:12px;gap:8px' }, btns));
-      impShow(nodes);
-    });
-  }
   function impChoose(tid, tts) { // ไฟล์ JSON ที่มีตารางหลายคน/หลายช่วงสัปดาห์: เลือกอันที่จะนำเข้า
     var t = teacherById(tid), first = t && t.first || '###', rows = tts.map(function (tt) { return { tt: tt, list: slotsFromResult(tt) }; }).filter(function (r) { return r.list.length; });
     if (!rows.length) throw { code: 'empty' };
@@ -1139,16 +1009,17 @@
     teachers().forEach(function (t) {
       var sl = (slotCur && slotCur.tid === t.id ? slotCur.slots : ((S.schedules[t.id] || {}).slots)) || [];
       if (!sl.length) return;
-      var empty = ws.filter(function (w) { return !ownRows((cur.tid === t.id && cur.wno === w.no) ? cur.rows : rowsOf(t.id, w.no)).length; });
+      var empty = ws.filter(function (w) { return !isLocked(t.id, w.no) && !ownRows((cur.tid === t.id && cur.wno === w.no) ? cur.rows : rowsOf(t.id, w.no)).length; });
       if (empty.length) names.push(t.first + ' (สัปดาห์ ' + empty.map(function (w) { return w.no; }).join(',') + ')');
       empty.forEach(function (w) { jobs.push({ tid: t.id, w: w, rows: rowsFromSlots(sl, w) }); });
     });
     if (!jobs.length) { toast('ทุกสัปดาห์ของ' + rd.label + 'มีข้อมูลแล้ว (หรือยังไม่มีตารางสอนประจำ)'); return; }
     ask('ใส่คาบจากตารางสอนประจำให้สัปดาห์ที่ยังว่างของ' + rd.label + ': ' + names.join(' · ') + ' — สัปดาห์ที่มีข้อมูลแล้วจะไม่ถูกแตะ', 'ใส่ให้เลย').then(function (ok) {
       if (!ok) return;
+      snapRows('ดึงตารางทั้งเดือน', jobs.map(function (j) { return { tid: j.tid, wno: j.w.no, rows: (cur.tid === j.tid && cur.wno === j.w.no) ? cur.rows : rowsOf(j.tid, j.w.no) }; }));
       var i = 0;
       (function step() {
-        if (i >= jobs.length) { setStatus(S.mode === 'db' ? 'ok' : 'busy', 'บันทึกแล้ว'); toast('ใส่ตารางให้แล้ว ' + jobs.length + ' สัปดาห์ (ชม.ทั้งหมดเป็นชม.ใน) — จัดใน/นอกได้ในแต่ละสัปดาห์'); return; }
+        if (i >= jobs.length) { setStatus('ok', 'บันทึกแล้ว ' + clock()); toast('ใส่ตารางให้แล้ว ' + jobs.length + ' สัปดาห์ (ชม.ทั้งหมดเป็นชม.ใน) — จัดใน/นอกได้ในแต่ละสัปดาห์'); return; }
         var j = jobs[i++]; setStatus('busy', 'กำลังใส่ตาราง ' + i + '/' + jobs.length);
         if (cur.tid === j.tid && cur.wno === j.w.no) { cur.rows = keepSubs(cur.rows, j.rows); cur.dirty = true; saveSheet(); renderRows(); renderChips(); step(); return; }
         Store.write('sheets/' + sheetId(j.tid, j.w.no), { teacherId: j.tid, week: j.w.no, rows: keepSubs(rowsOf(j.tid, j.w.no), j.rows), updatedAt: new Date().toISOString() }).then(step, writeErr);
@@ -1156,26 +1027,61 @@
     });
   });
   $('eFromSchedule').addEventListener('click', function () {
-    if (!cur) return;
+    if (!cur || isLocked(cur.tid, cur.wno)) return;
     if (slotCur && slotCur.dirty) saveSlots.flush();
     var slots = (slotCur && slotCur.slots) || [];
     if (!slots.length) { $('slotBox').open = true; toast('ยังไม่มีตารางสอนประจำ — ตั้งค่าด้านล่างก่อน'); return; }
     var w = weeks().filter(function (x) { return x.no === cur.wno; })[0]; if (!w) return;
     var rows = rowsFromSlots(slots, w);
     var own = ownRows(cur.rows).length, go = own ? ask('สัปดาห์นี้มีคาบอยู่แล้ว ' + own + ' แถว จะแทนที่ด้วยตารางสอนประจำ (' + rows.length + ' คาบ) หรือไม่?', 'แทนที่') : Promise.resolve(true);
-    go.then(function (ok) { if (!ok) return; dropMirrors(cur.rows); cur.rows = keepSubs(cur.rows, rows); cur.dirty = true; saveSheet(); renderRows(); renderChips(); toast('ใส่ ' + rows.length + ' คาบจากตารางสอนประจำแล้ว');
+    go.then(function (ok) { if (!ok) return; snapRows('ดึงจากตารางสอนประจำ', [{ tid: cur.tid, wno: cur.wno, rows: cur.rows }]); dropMirrors(cur.rows); cur.rows = keepSubs(cur.rows, rows); cur.dirty = true; saveSheet(); renderRows(); renderChips(); toast('ใส่ ' + rows.length + ' คาบจากตารางสอนประจำแล้ว');
       ask('ใส่ ' + rows.length + ' คาบจากตารางสอนประจำแล้ว โดยนับชั่วโมงทั้งหมดเป็น "ชม.ใน" ก่อน\n\nจะเบิกคาบไหนเป็นนอกเวลา เลือกได้ 2 แบบ:\n• ⚖ ให้ระบบจัด — เลือกคาบที่คุ้มที่สุดตามชม.บังคับ (ดูตัวอย่างก่อนบันทึก)\n• จัดเอง — กรอกช่อง ชม.ใน/ชม.นอก เอง (ใส่ช่องหนึ่ง อีกช่องคำนวณให้ รวมเท่าชม.ของคาบ)', '⚖ ให้ระบบจัด', 'จัดเอง').then(function (auto) { if (auto) $('eAuto').click(); }); });
   });
   $('eCopyPrev').addEventListener('click', function () {
-    if (!cur) return;
+    if (!cur || isLocked(cur.tid, cur.wno)) return;
     var W = weeks(), i = W.findIndex(function (w) { return w.no === cur.wno; }), prev = W[i - 1], w = W[i];
     if (!prev) { toast('ไม่มีสัปดาห์ก่อนหน้า'); return; }
     var src = ownRows(rowsOf(cur.tid, prev.no)); if (!src.length) { toast('สัปดาห์ที่ ' + prev.no + ' ยังไม่มีข้อมูล'); return; }
     var days = C.daysOf(w);
     var rows = src.map(function (r) { var d = r.date ? days.filter(function (x) { return C.dow(x) === C.dow(r.date); })[0] : ''; return Object.assign({}, r, { id: uid(), date: d || '', note: '' }); });
     var own = ownRows(cur.rows).length, go = own ? ask('แทนที่ ' + own + ' แถวเดิมด้วยข้อมูลจากสัปดาห์ที่ ' + prev.no + ' หรือไม่?', 'แทนที่') : Promise.resolve(true);
-    go.then(function (ok) { if (!ok) return; dropMirrors(cur.rows); cur.rows = keepSubs(cur.rows, rows); cur.dirty = true; saveSheet(); renderRows(); renderChips(); });
+    go.then(function (ok) { if (!ok) return; snapRows('คัดลอกจากสัปดาห์ก่อน', [{ tid: cur.tid, wno: cur.wno, rows: cur.rows }]); dropMirrors(cur.rows); cur.rows = keepSubs(cur.rows, rows); cur.dirty = true; saveSheet(); renderRows(); renderChips(); });
   });
+
+
+  /* =========================================================
+     ③ ความคืบหน้าของแผนก (ใครกรอกครบแล้ว / ล็อกแล้ว)
+     ========================================================= */
+  var gKey = '';
+  function renderProgress() {
+    var R = C.monthRounds(weeks()), sel = $('gRound'); if (!R.length) { $('gBody').textContent = 'ยังไม่มีสัปดาห์ในปฏิทิน'; $('gSum').textContent = ''; return; }
+    if (!R.some(function (r) { return r.key === gKey; })) { var cw = monthOf(uiPref.week); gKey = (cw || R[0]).key; }
+    fillSelect(sel, R.map(function (r) { return [r.key, r.label]; }), gKey);
+    var rd = R.filter(function (r) { return r.key === gKey; })[0], ws = C.weeksIn(weeks(), rd.from, rd.to), conf = cfg(), I = idx();
+    var tb = h('table', { class: 'pgtable' }), hr = h('tr', null, h('th', { text: 'ครู' }));
+    ws.forEach(function (w) { hr.append(h('th', { title: weekLabel(w), text: 'สัปดาห์ ' + w.no })); });
+    hr.append(h('th', { text: 'ชม.นอกที่เบิก' }), h('th', { text: 'ยอดเดือนนี้ (฿)' }), h('th', { text: 'สถานะเดือน' })); tb.append(hr);
+    var nFilled = 0, nLocked = 0, nT = 0, total = 0;
+    teachers().forEach(function (t) {
+      nT++;
+      var tr = h('tr', null, h('td', { class: 'nm', text: C.fullName(t) })), money = 0, out = 0, filled = 0, lk = isLocked(t.id, ws[0].no);
+      ws.forEach(function (w) {
+        var rows = ownRows(rowsOf(t.id, w.no)), tt = C.sumRows(rows, conf, I);
+        money += tt.money; out += tt.lv['ปวช'].paid + tt.lv['ปวส'].paid;
+        var bad = rows.some(function (r) { return !r.note && !r.subFrom && (!(Number(r.hin) || 0) && !(Number(r.hout) || 0)); }) || tt.warn.length;
+        if (rows.length) filled++;
+        var td = h('td', { class: rows.length ? (bad ? 'wn' : 'ok') : 'em', title: rows.length ? (bad ? 'มีแถวที่ข้อมูลไม่ครบ: ' + (tt.warn[0] || 'ยังไม่ได้ใส่ชม.') : '') + ' · กดเพื่อไปที่สัปดาห์นี้' : 'ยังว่าง · กดเพื่อไปกรอก', text: rows.length ? (bad ? '⚠ ' : '✓ ') + rows.length + ' คาบ' : '—' });
+        td.addEventListener('click', function () { uiPref.teacher = t.id; uiPref.week = w.no; savePref(); document.querySelector('nav.tabs button[data-tab="entry"]').click(); });
+        tr.append(td);
+      });
+      if (filled) nFilled++; if (lk) nLocked++; total += money;
+      tr.append(h('td', { text: C.fmt(out) }), h('td', { text: C.fmt(money) }), h('td', { class: lk ? 'lk' : '', text: lk ? '🔒 ล็อกแล้ว' : filled ? 'ยังไม่ล็อก' : 'ยังไม่กรอก' }));
+      tb.append(tr);
+    });
+    $('gBody').textContent = ''; $('gBody').append(tb);
+    $('gSum').textContent = 'กรอกแล้ว ' + nFilled + '/' + nT + ' คน · ล็อกแล้ว ' + nLocked + ' คน · รวมทั้งแผนก ' + C.fmt(total) + ' ฿';
+  }
+  $('gRound').addEventListener('change', function (e) { gKey = e.target.value; renderProgress(); });
 
   /* =========================================================
      ② PRINT
@@ -1412,7 +1318,6 @@
     return ('ใบเบิกค่าสอน ' + who + ' ' + roundLabel()).replace(/[^\p{L}\p{M}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim();
   }
   function getDownloads() {
-    if (window.claude && window.claude.use) return window.claude.use('downloads');
     return Promise.resolve({ save: function (o) { // outside Claude: ordinary browser download
       var ext = String(o.filename).split('.').pop().toLowerCase(), type = { json: 'application/json', html: 'text/html', pdf: 'application/pdf' }[ext] || 'application/octet-stream';
       var blob = o.data instanceof Blob ? o.data : new Blob([o.data], { type: type + ';charset=utf-8' }), a = document.createElement('a');
@@ -1552,7 +1457,7 @@
     }, function (e) { console.warn(e); toast('ฝังฟอนต์ในไฟล์ไม่ได้ — ไฟล์จะใช้ฟอนต์ที่ติดตั้งในเครื่องแทน'); return ''; });
   }
   var assetsP = null;
-  function getAssets() { if (!assetsP) assetsP = window.claude && window.claude.use ? window.claude.use('assets').catch(function () { return null; }) : Promise.resolve(null); return assetsP; }
+  function getAssets() { return Promise.resolve(null); }
   function guessFont(name) {
     var base = name.replace(/\.(ttf|otf|woff2?)$/i, '');
     var bold = /bold/i.test(base) && !/semi|demi|extra|ultra/i.test(base);
@@ -1779,7 +1684,7 @@
     f.text().then(function (txt) {
       var d; try { d = JSON.parse(txt); } catch (e) { toast('ไฟล์ไม่ใช่ JSON'); return; }
       if (!d || d.app !== 'otpay') { toast('ไม่ใช่ไฟล์สำรองของระบบนี้'); return; }
-      if (!(window.claude && window.claude.use) && d.config) { // uploaded font files live in Claude only: keep the choice if it is a preset/bundled font, else use the bundled one
+      if (d.config) { // uploaded font files live in Claude only: keep the choice if it is a preset/bundled font, else use the bundled one
         var fam = safeFam(d.config.font && d.config.font.family);
         d.config = Object.assign({}, d.config, { fonts: [] });
         if (!isPreset(fam) && !bundled(fam)) d.config.font = Object.assign({}, d.config.font, { family: 'TH SarabunPSK' });

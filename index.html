@@ -4,7 +4,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ระบบเบิกค่าสอนเกินภาระงาน</title>
-<meta name="claude:search" content="เว็บแอปสำหรับกรอกชั่วโมงสอนนอกเวลารายสัปดาห์ของครูทั้งแผนก คำนวณค่าตอบแทนค่าสอนเกินภาระงานระดับ ปวช. และ ปวส. อัตโนมัติ แล้วพิมพ์ชุดใบเบิก (ใบสำคัญรับเงิน ใบรอง ใบรวมชั่วโมง ใบเบิกรายสัปดาห์) เป็น PDF รายคน มีหน้าข้อมูลหลักสำหรับแก้รายชื่อครู รายวิชา กลุ่มผู้เรียน สัปดาห์ และผู้ลงนาม หน้าตาเป็นแท็บสะอาดตาแบบแบบฟอร์มราชการ">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap">
 <style>
@@ -32,11 +31,12 @@ nav.tabs button[aria-selected=true]{color:var(--acc);border-bottom-color:var(--a
   <div class="in">
     <h1>ระบบเบิกค่าสอนเกินภาระงาน</h1>
     <span class="sub" id="subtitle">วิทยาลัยเทคนิคสัตหีบ</span>
-    <span class="status"><span class="dot" id="dot"></span><span id="statusText">กำลังเชื่อมต่อ…</span><button type="button" class="btn sm" id="keyBtn" hidden style="margin-left:6px" title="สร้างรหัสกู้คืนใหม่ (ใช้เมื่อลืมรหัสผ่าน)">🔑 รหัสกู้คืน</button><button type="button" class="btn sm" id="logoutBtn" hidden style="margin-left:6px">ออกจากระบบ</button></span>
+    <span class="status"><span class="dot" id="dot"></span><span id="statusText">กำลังเชื่อมต่อ…</span><button type="button" class="btn sm" id="helpBtn" hidden style="margin-left:6px" title="ขั้นตอนเริ่มใช้งาน">❓ วิธีใช้</button><button type="button" class="btn sm" id="keyBtn" hidden style="margin-left:6px" title="สร้างรหัสกู้คืนใหม่ (ใช้เมื่อลืมรหัสผ่าน)">🔑 รหัสกู้คืน</button><button type="button" class="btn sm" id="logoutBtn" hidden style="margin-left:6px">ออกจากระบบ</button></span>
   </div>
   <nav class="tabs" role="tablist">
     <button role="tab" data-tab="entry" aria-selected="true">① กรอกคาบสอน</button>
     <button role="tab" data-tab="print" aria-selected="false">② พิมพ์ใบเบิก</button>
+    <button role="tab" data-tab="progress" aria-selected="false">③ ความคืบหน้า</button>
     <button role="tab" data-tab="master" aria-selected="false">⚙ ข้อมูลหลัก</button>
   </nav>
 </header>
@@ -84,6 +84,12 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--acc);outline-off
   .slots .rr{grid-template-columns:96px 62px minmax(110px,1fr) minmax(120px,1.1fr) 104px 56px 56px 30px}
   .slots .rh{grid-template-columns:96px 62px minmax(110px,1fr) minmax(120px,1.1fr) 104px 56px 56px 30px}
   @media (max-width:960px){.slots .rr{grid-template-columns:1fr 1fr}}
+  .menu{position:relative;display:inline-block}.menu>summary{list-style:none;cursor:pointer;user-select:none}.menu>summary::-webkit-details-marker{display:none}
+  .menu .menuList{position:absolute;z-index:30;top:100%;left:0;margin-top:4px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:4px;min-width:290px;box-shadow:0 6px 18px rgba(0,0,0,.18)}
+  .menu .menuList .btn{text-align:left;width:100%}.menu.dis>summary{opacity:.5;pointer-events:none}
+  .lockbar{border:1px solid var(--warn);background:var(--warnbg);border-radius:10px;padding:8px 12px;margin-bottom:8px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  .pgtable{border-collapse:collapse;width:100%;font-size:14px}.pgtable th,.pgtable td{border:1px solid var(--line);padding:6px 8px;text-align:center}.pgtable th{background:var(--acc2)}.pgtable td.nm{text-align:left;white-space:nowrap}
+  .pgtable td.ok{background:#e3f1ec;color:#0f5c47;cursor:pointer}.pgtable td.wn{background:#fff3c4;color:#6b4e00;cursor:pointer}.pgtable td.em{color:var(--mute);cursor:pointer}.pgtable td.lk{background:#e8e8f4}
   details.box{border:1px solid var(--line);border-radius:12px;background:var(--card);padding:10px 16px;margin-bottom:14px}
   details.box summary{cursor:pointer;font-weight:600}
   </style>
@@ -111,10 +117,13 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--acc);outline-off
       <div class="row" style="justify-content:space-between">
         <h2 style="margin:0" id="eTitle">คาบสอนในสัปดาห์</h2>
         <div class="row">
-          <button class="btn" id="eFromSchedule">⟳ ดึงจากตารางสอนประจำ</button>
-          <button class="btn" id="eFillMonth">⟳ ดึงให้ทุกสัปดาห์ที่ว่างทั้งเดือน (ครูทุกคน)</button>
-          <button class="btn" id="eCopyPrev">คัดลอกจากสัปดาห์ก่อน</button>
+          <details class="menu" id="eFillMenu"><summary class="btn">⟳ ใส่คาบ ▾</summary><div class="menuList">
+            <button class="btn" id="eFromSchedule">⟳ ดึงจากตารางสอนประจำ</button>
+            <button class="btn" id="eFillMonth">⟳ ดึงให้ทุกสัปดาห์ที่ว่างทั้งเดือน (ครูทุกคน)</button>
+            <button class="btn" id="eCopyPrev">คัดลอกจากสัปดาห์ก่อน</button>
+          </div></details>
           <button class="btn" id="eAuto" title="เลือกให้อัตโนมัติว่าคาบไหนเป็น ชม.ใน (บังคับ) คาบไหนเป็น ชม.นอก (เบิก) ให้ได้เงินมากที่สุด">⚖ จัดชม.ใน/นอกอัตโนมัติ</button>
+          <button class="btn" id="eUndo" hidden>↶ เลิกทำ</button>
           <button class="btn pri" id="eAdd">+ เพิ่มคาบ</button>
         </div>
       </div>
@@ -126,7 +135,7 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--acc);outline-off
     <details class="box" id="slotBox">
       <summary>ตารางสอนประจำสัปดาห์ของครูคนนี้ (ตั้งครั้งเดียว แล้วกด “ดึงจากตารางสอนประจำ” ทุกสัปดาห์)</summary>
       <div class="slots"><div class="rows" id="sRows"></div></div>
-      <div class="row" style="margin-top:8px"><button class="btn" id="sAdd">+ เพิ่มคาบประจำ</button><button class="btn" id="sPdf">📄 นำเข้าจาก PDF (RMS / ไฟล์สแกน)</button><input type="file" id="sPdfFile" accept="application/pdf,image/*" hidden><button class="btn" id="sConv" hidden></button><input type="file" id="sConvFile" accept="application/pdf,image/*" hidden><button class="btn" id="sJson" title="ไฟล์ JSON ตารางสอน (ให้ Claude แปลงจาก PDF ให้ได้)">📥 นำเข้าจากไฟล์ JSON</button><input type="file" id="sJsonFile" accept=".json,application/json" hidden><span class="muted small" id="sState"></span></div>
+      <div class="row" style="margin-top:8px"><button class="btn" id="sAdd">+ เพิ่มคาบประจำ</button><button class="btn" id="sJson" title="ไฟล์ JSON ตารางสอน (ให้ Claude ในแชตแปลงจาก PDF ให้ได้ ฟรี)">📥 นำเข้าจากไฟล์ JSON</button><input type="file" id="sJsonFile" accept=".json,application/json" hidden><span class="muted small" id="sState"></span></div>
     </details>
   </section>
 
@@ -178,6 +187,13 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--acc);outline-off
   .fpreview{background:#fff;color:#000;border:1px solid var(--line);border-radius:6px;padding:14px 18px;max-width:720px;line-height:1.5}
   .savebar{position:sticky;bottom:12px;z-index:15;display:flex;gap:10px;align-items:center;justify-content:flex-end;background:var(--card);border:1px solid var(--acc);border-radius:12px;padding:10px 14px;box-shadow:0 4px 18px rgba(0,0,0,.15)}
   </style>
+  <section id="tab-progress" role="tabpanel" hidden>
+    <div class="card">
+      <div class="row"><label class="f">รอบเบิก (เดือน)<select id="gRound"></select></label><span class="muted small" id="gSum"></span></div>
+      <div class="tw" id="gBody"></div>
+      <p class="muted small">ช่องแต่ละสัปดาห์: ✓ = มีคาบแล้ว (จำนวนคาบ) · ⚠ = มีแถวที่ข้อมูลไม่ครบ · — = ยังว่าง · กดที่ช่องเพื่อไปกรอก/ตรวจของครูคนนั้นในสัปดาห์นั้น</p>
+    </div>
+  </section>
   <section id="tab-master" role="tabpanel" hidden>
     <div class="mnav" id="mNav"></div>
     <div class="card" id="mBody"></div>
@@ -200,7 +216,7 @@ dialog.about ul{margin:6px 0 0;padding-left:20px;font-size:13.5px;color:var(--mu
 <footer class="credit">
   <span>พัฒนาโดย <b>นายธรณ์ภาคย์ เสถียรนนทภัทร์</b></span>
   <span>แผนกวิชาเทคนิคพื้นฐาน วิทยาลัยเทคนิคสัตหีบ</span>
-  <span>เวอร์ชัน 1.0 · ธันวาคม 2569 · รุ่น 26a</span>
+  <span>เวอร์ชัน 1.0 · ธันวาคม 2569 · รุ่น 32a</span>
   <button type="button" id="aboutBtn">เกี่ยวกับระบบ</button>
 </footer>
 <dialog class="about" id="aboutDlg">
@@ -271,13 +287,13 @@ dialog.imp .opts{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;fon
 dialog.imp .spin{display:inline-block;width:14px;height:14px;border:2px solid var(--line);border-top-color:var(--acc);border-radius:50%;animation:sp 1s linear infinite;vertical-align:-2px;margin-right:6px}
 @keyframes sp{to{transform:rotate(360deg)}}
 </style>
-<dialog class="imp" id="impDlg"><h2 id="impTitle">นำเข้าตารางสอนจาก PDF</h2><div id="impBody"></div></dialog>
+<dialog class="imp" id="impDlg"><h2 id="impTitle">นำเข้าตารางสอน</h2><div id="impBody"></div></dialog>
 <div id="offscreen" aria-hidden="true"></div>
 <div id="toast" hidden></div>
 <div id="modal" class="modal" hidden><div class="card"><p id="modalText" style="margin-top:0"></p><div class="row" style="justify-content:flex-end"><button class="btn" id="modalNo">ยกเลิก</button><button class="btn pri" id="modalYes">ตกลง</button></div></div></div>
 
-<script src="config.js?v=20261224h"></script>
-<script src="core.js?v=20261224h"></script>
-<script src="app.js?v=20261224h"></script>
+<script src="config.js?v=32a"></script>
+<script src="core.js?v=32a"></script>
+<script src="app.js?v=32a"></script>
 </body>
 </html>
